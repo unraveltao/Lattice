@@ -25,6 +25,8 @@ Nothing from a real desktop is in the frame.</sub></p>
 
 </div>
 
+> **Archived project:** Active development has ended. See the [retirement and recovery record](ARCHIVE.md) for the preserved release and recovery branches.
+
 ---
 
 ## What it is
