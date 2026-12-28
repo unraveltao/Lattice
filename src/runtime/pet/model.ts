@@ -21,8 +21,11 @@
 /** 模型坐标里的一个矩形：`[x, y, 宽, 高]`。 */
 export type Box4 = [number, number, number, number];
 
-/** 一个部件 = 一张贴图 + 一个矩形 + 一个变形器链上的父节点。 */
-export interface PetPart {
+/**
+ * An ArtLayer is drawable art data. `parent` names its single RigNode binding;
+ * the RigNode hierarchy and animation transforms are defined separately.
+ */
+export interface ArtLayer {
   id: string;
   /** 逻辑贴图名。缺省时贴图路径是 `tex/<tex>.png`。 */
   tex: string;
@@ -30,12 +33,15 @@ export interface PetPart {
   src?: string;
   /** 绘制顺序，小的在下。 */
   z: number;
-  /** 变形器链上的父节点名。静止姿态下用不到，留着给动画那一层。 */
+  /** Bound RigNode id. A missing node transform leaves this ArtLayer at its rest pose. */
   parent: string;
   /** 网格密度。Canvas2D 下封顶 6×8，构建期就该定好。 */
   grid: [number, number];
   box: Box4;
 }
+
+/** Existing skin/model APIs keep the PetPart name for source compatibility. */
+export type PetPart = ArtLayer;
 
 export interface PetOutfit {
   id: string;

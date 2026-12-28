@@ -8,13 +8,20 @@
 
 ```
 src/
-  App.tsx                 平台外壳：顶栏、编排、桌面窗口回传事件的处理
+  App.tsx                 主窗口协调：平台数据、业务操作与页面内容的连接
   main.tsx                React 入口（平台外壳）
   assistantMain.tsx       React 入口（assistant 小窗）：只挂 `AssistantWindow`，**不加载 store**
+  petMain.tsx             桌宠窗口入口：读取皮肤、绘制 Canvas2D 帧、按姿态切换表情与运动
   styles.css              平台样式层（CSS 变量 + 语义类，不引 Tailwind）
   widgetHost.ts           桌面窗口的宿主页：装 iframe、画窗饰、处理拖拽缩放
   widgetHost.css          窗饰与缩放手柄样式
   platform/
+    AppShell.tsx          主窗口根布局、导航与页面层；Workspace 常驻挂载，导航状态来自 Zustand store
+    DashboardPage.tsx     Dashboard 默认页的轻量占位界面
+    WorkspacePage.tsx     组件库、Canvas、Inspector 三栏工作台的页面容器
+    Topbar.tsx            主窗口顶栏；接收 App 提供的状态与操作回调
+    useAppShortcuts.ts    主窗口快捷键注册与清理
+    usePlatformEvents.ts  桌面窗口事件回传与调试记录订阅
     store.ts              Zustand + 文件落盘适配器（Placement / 授权 / 主题 / desktopRects / 回收站）；`instanceIdFor` 是新实例 id 的唯一拼法
     Canvas.tsx            画布：放置、空态、缺失组件占位
     WidgetFrame.tsx       画布里的一个组件实例 = 一个沙箱 iframe + 拖拽缩放；**也是数据平面答话的那一份**（挂载时登记 `agent-call` 处理器，卸载按 handler 身份删）；`desktopMode` 下另有一份真窗口在跑时它退成静态卡（`poster`，判据 `canvasNeedsLiveFrame`），不挂 iframe
@@ -71,6 +78,10 @@ src/
     semver.ts             版本号与范围：解析 / 比较 / `^ ~ >= <= > < =` / 通配 / `||`（纯函数，`tests/semver.html` 钉着）
     usage.ts              使用记录与热力图：本地日键、固定阈值分档、53 周网格、连续天数、两种读回形状（纯函数，`tests/usage.html` 钉着）
     catalogue.ts          目录解析与安装计划：三道校验、挑版本、权限差集（纯函数，`tests/catalogue.html` 钉着）
+    pet/animation.ts      桌宠动画轨道采样、Base/Secondary 合成、RigNode 层级与 Pivot 矩阵（纯函数，`tests/pet-render.html` 钉着）
+    pet/model.ts          桌宠皮肤几何、部件、Pivot 坐标换算与显示拟合
+    pet/face.ts            桌宠表情层合成
+    pet/rig.ts             桌宠 Canvas2D 绘制、透明轮廓测量与动画变换应用
 assistant.html            assistant 小窗的宿主页（vite 第三个 input；独立入口 = 小窗不加载平台外壳与 store）
 public/widgets/           官方组件包（未安装前只是"可发现"）
 public/store/             内置商店目录（`npm run store:index` 生成：registry.json + packages/*.lattice，**不进仓库**）
@@ -187,6 +198,8 @@ src-tauri/capabilities/
   widget.json             组件窗口权限（widget-* 标签）
   assistant.json          assistant 小窗权限（window "assistant"；含 `start-dragging`）
 tests/                    纯逻辑与布局的浏览器断言（tests/*.html，跑在 dev server 上）
+design/characters/deepsea-assistant/  独立角色探索素材：三视图、表情、姿态、Rig 参考、拆件清单与 Art QA；不进入 Runtime
+design/characters/xinglong/  Xinglong 素材来源盘点与待补齐门禁记录
 docs/                     架构、组件规范、路线图与踩坑、代码签名取舍
   reference/review-2026-11-02.md  该日源码审查快照：能力链路图、风险证据、复现与验收
 ```

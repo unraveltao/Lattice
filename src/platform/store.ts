@@ -115,6 +115,8 @@ export interface DesktopRect {
 }
 
 export type ThemeMode = "light" | "dark" | "system";
+export type AccentColor = string | null;
+export type AppView = "dashboard" | "workspace";
 
 /**
  * 目录源的形状住在 `runtime/catalogue.ts`（0010）：那一侧要拿它做合并的纯逻辑，
@@ -216,6 +218,8 @@ export interface Profile {
 }
 
 interface LatticeState {
+  activeView: AppView;
+  sidebarExpanded: boolean;
   placements: Placement[];
   /**
    * 已启用的组件包 id。
@@ -228,6 +232,8 @@ interface LatticeState {
   /** 已授予的权限，按 widgetId 聚合 */
   grants: Record<string, Permission[]>;
   theme: ThemeMode;
+  /** null keeps the built-in accent for the resolved theme. */
+  accentColor: AccentColor;
   /**
    * 界面语言：中文 / English / 跟随系统。
    *
@@ -364,6 +370,8 @@ interface LatticeState {
   permissionReviews: Record<string, PermissionReview>;
 
   setPanelOpen: (panel: "library" | "inspector", open: boolean) => void;
+  setActiveView: (view: AppView) => void;
+  setSidebarExpanded: (expanded: boolean) => void;
 
   addPlacement: (placement: Placement) => void;
   /**
@@ -399,6 +407,7 @@ interface LatticeState {
   bringToFront: (instanceId: string) => void;
   select: (instanceId: string | null) => void;
   setTheme: (theme: ThemeMode) => void;
+  setAccentColor: (accentColor: AccentColor) => void;
   setLanguage: (language: LangPref) => void;
   toggleSnap: () => void;
   signIn: (name: string, email: string) => void;
@@ -613,10 +622,13 @@ export function migrateState(persisted: unknown, version: number): Record<string
 export const useLattice = create<LatticeState>()(
   persist(
     (set) => ({
+      activeView: "dashboard",
+      sidebarExpanded: true,
       placements: [],
       installedIds: [],
       grants: {},
       theme: "system",
+      accentColor: null,
       language: "system",
       snapToGrid: true,
       profile: null,
@@ -640,6 +652,8 @@ export const useLattice = create<LatticeState>()(
 
       setPanelOpen: (panel, open) =>
         set(panel === "library" ? { libraryOpen: open } : { inspectorOpen: open }),
+      setActiveView: (activeView) => set({ activeView }),
+      setSidebarExpanded: (sidebarExpanded) => set({ sidebarExpanded }),
 
       addPlacement: (placement) =>
         set((state) => ({
@@ -766,6 +780,8 @@ export const useLattice = create<LatticeState>()(
       select: (instanceId) => set({ selectedInstanceId: instanceId }),
 
       setTheme: (theme) => set({ theme }),
+
+      setAccentColor: (accentColor) => set({ accentColor }),
 
       setLanguage: (language) => set({ language }),
 
@@ -1007,6 +1023,7 @@ export const useLattice = create<LatticeState>()(
         installedIds: state.installedIds,
         grants: state.grants,
         theme: state.theme,
+        accentColor: state.accentColor,
         language: state.language,
         snapToGrid: state.snapToGrid,
         profile: state.profile,
@@ -1023,6 +1040,7 @@ export const useLattice = create<LatticeState>()(
         ratings: state.ratings,
         permissionReviews: state.permissionReviews,
         trash: state.trash,
+        sidebarExpanded: state.sidebarExpanded,
       }),
     },
   ),

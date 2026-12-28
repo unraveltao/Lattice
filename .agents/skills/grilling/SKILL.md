@@ -1,10 +1,12 @@
 ---
 name: grilling
-description: 交付前把方案烤一遍——用一串不留情面的问题逼出"其实没验""其实没定""其实会吃用户数据"的地方；问我自己能答的，问到答不上来才动嘴问人。
-whenToUse: 用户说"好了吗"但没给判据、方案有两种以上走法、要动用户数据 / 已发出去的产物、或者我正准备说"做完了"的时候。
+description: Lattice 项目专用的交付前审查。对照仓库不变量、用户数据风险和验证证据，检查方案或改动是否具备交付条件。
+whenToUse: 在 Lattice 仓库任务中，完成判据不清、存在多种实现路径、涉及用户数据或已发布产物，或准备报告任务完成时。
 ---
 
-# 烤问（grilling）
+# Unified Review（grilling）
+
+This Skill is the single review entry point for plans and completed changes. It combines the existing risk questions with requirement, architecture, compatibility, UI, Git diff, test, and delivery review. It does not authorize changes or perform implementation.
 
 "烤"不是否定，是**在花用户时间之前，先让方案自己撞一遍墙**。撞得过的问题答案会落盘；撞不过的那个问题，就是这次真正的风险。
 
@@ -50,3 +52,59 @@ whenToUse: 用户说"好了吗"但没给判据、方案有两种以上走法、�
 ## 5. 一条底线
 
 **"我看了一眼，应该没问题" 不是答案。** 说"验过了"必须能给出：哪条命令、哪几行输出、红了会是什么样。给不出就把那句话改成"没验，因为……"—— 后者至少不会骗下一个人。
+
+## 6. Unified review
+
+Use this process after an implementation slice, bug fix, refactor, or before release. Choose dimensions that match the change; do not re-review unrelated systems.
+
+| Dimension | Check |
+| --- | --- |
+| Requirement | Does the diff satisfy the request and acceptance criteria? |
+| Architecture | Does it reuse the intended boundaries and preserve invariants? |
+| Code quality | Is there a defect, unnecessary duplication, or avoidable complexity? |
+| UI/UX | Does the visible behavior match the design baseline and remain accessible? |
+| Compatibility | Are existing features, data, and supported workflows preserved? |
+| Git diff | Are all changed files in scope, and are generated or sensitive files handled correctly? |
+| Testing | Do actual command results support the claimed behavior? |
+| Risk | What remains unverified, and does it block acceptance? |
+
+1. Read the request, acceptance criteria, and complete relevant diff.
+2. Trace affected call sites and data flow; check the repository constraints and authoritative docs.
+3. Verify compatibility and UI behavior where applicable.
+4. Match each reported test result to actual command output. Identify checks not run and Windows/Tauri-only checks.
+5. Check the Git boundary for unrelated, generated, sensitive, or unauthorized changes.
+6. Record remaining risks and whether they block the current acceptance criteria.
+
+### Review status
+
+- **PASS**: no blocking findings remain for the current scope.
+- **NEEDS FIX**: one or more actionable findings must be fixed before acceptance.
+- **BLOCKED**: required source, baseline, authorization, or validation evidence is unavailable.
+
+### Finding severity
+
+| Severity | Meaning |
+| --- | --- |
+| Critical | Severe security, data-loss, or authorization failure. |
+| High | Core behavior is wrong or a major regression is likely. |
+| Medium | Functionality, compatibility, or maintainability is materially affected. |
+| Low | Limited quality or consistency issue. |
+| Info | Non-blocking suggestion or residual risk. |
+
+### Review output
+
+Report `Status`, `Findings` with severity and affected files, `Required Fixes`, `Validation Evidence`, and `Remaining Risks`. For each finding, state the observed evidence and the behavior or acceptance criterion it affects.
+
+### Fix and re-review
+
+Batch findings into one fix request. After the fix, inspect the changed diff, relevant call paths, and affected tests. Re-review the full scope only if the fix changes architecture or expands the task; otherwise keep re-review local to affected code.
+
+## 7. When not to use full review
+
+Do not run a full review for a one-line, low-risk change with a direct mechanical check. Use only the relevant review dimensions for a narrow fix. Do not repeat a review when neither the diff nor its evidence has changed.
+
+## 8. Inputs and completion standard
+
+Inputs are the original task and acceptance criteria, the implementation diff or plan, and available validation evidence. Review is complete when each applicable dimension has evidence or is marked unverified, every blocking finding has a disposition, and the status is explicit.
+
+If source or validation evidence is unavailable, mark the review `BLOCKED` and name what is missing. Do not infer a pass from a summary.

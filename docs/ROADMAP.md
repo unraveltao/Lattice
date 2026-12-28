@@ -519,7 +519,7 @@ v0.5 让**组件**能分发，v0.6 让**目录**存在，但**平台自己**一�
 - [x] **`workspace` 从"相对路径的默认值"变成"免问区"**（**已落地**：`insideWorkspace` 在 `runtime/hands.ts`，审批那一条在 `approvalFor` 的 `ctx.path` / `ctx.workspace`，`platform/assistant.ts` 把这次调用的 `path` 与当前 `workspace` 一起递过去） —— `ask` 档下 `file.write` 落在里面不问、外面照旧问；**只对 `file.write` 生效**（`shell.run` 一条命令就能写出这棵树，假装它是围栏是自欺）。判定是纯函数 `insideWorkspace`（`/` 与 `\` 归一、`..` 先折叠、盘符不分大小写、相对路径算在里面、空 workspace 与盘根一律 false —— 盘根不算"一棵树"，那和全开没区别）。
 - [x] **技能包**（**已落地**：`skills/<id>/SKILL.md` 的扫描与四条命令在 `skills.rs`、解析与三道上限在 `skills_policy.rs`、提示词那一段在 `runtime/skills.ts`、面板一段在 `AssistantPanel.tsx`） —— front matter 三个字段 `name` / `description` / `tools` + 正文，启用的正文进系统提示（≤4 份 / 每份 ≤4 000 字 / 合计 ≤8 000 字，**按码点**算，超了**在启用时拒**，不截断）；`assistant.json` v4 加 `skills.enabled`；四条命令 `assistant_skills` / `assistant_skills_save` / `assistant_skill_import` / `assistant_skill_remove`。**不新增执行通道**：技能里让做的事仍然走那六只手、仍然要审批、仍然进审计；**导入不启用**（和"新权限不自动授予"同一条规矩），坏掉的一份标 `damaged`、不进提示词、不拦列表。
 - [x] **两个模式：内部 / 完全访问（Full access）**（**已落地**：`assistant.json` v4 的 `mode`、`assistant_mode` / `assistant_mode_set` 两条命令、面板常驻模式条 + 启用那一道确认 + 启动提示；真机上 internal ↔ everything 来回切过，`assistant.json` 跟着变、审计有 `assistant.mode` 一条） —— 一个存盘的开关（`assistant.json` v4 的 `mode`，值仍是 `internal` / `everything`，界面上叫「完全访问」），不是第四档审批、也不是 0006 那种定时授权（[0009](./design/LAT-0009-assistant-modes.md) 推翻了 [0006](./design/LAT-0006-full-access.md)）：**内部**（默认）= 8 个桌面动作 + 组件声明的工具 + **你拨开的那几组手**（默认六组全关），审批照档；**完全访问** = 六组全开、审批不问（问就不叫完全访问了），之后靠**常驻模式条**而不是靠打断。**启用走一道 DSH 形状的确认**：标题「Enable Full access?」+ 一段讲清楚会做什么的风险段 + 四条硬线 + 一句"关掉从来不问" + **必须勾的「我明白风险，继续」**（没勾上那颗按钮是灰的）；确认时**顺手把六组拨开**（`grantAllHands`，只写那六个开关）再写 `mode` —— 按完面板上那六个勾就是它真的拿到的权力。两个入口（输入框左下那颗警示色药丸、手那一段那颗）走同一个 `requestFullAccess`。**关掉不问、也不收手**（手留着，问话回来；要收能力按「全关」，它同时停这一轮、关六组、退回内部）；只读档压住时不许启用（框里写明，按钮是灰的）。四条硬线照旧（装卸授权不在表里、改平台自身配置永远问、组件借手拿不到、agent 端点不受影响），审计行尾 ` · everything` 且写不进去就不执行，`readonly` 仍然优先，**预算不变**。
-- 验证：`tests/skills.html` **55 条**（front matter、id 与撞名、三道上限、提示词渲染、`insideWorkspace` 的整张路径表、`approvalFor` 的免问区四条）、`tests/hands.html` **103 条**（`effectiveHands` 内部照开关、`grantAllHands` 只动那六个值）、`skills_policy.rs` **19 条** `rustc --test`、`hands_policy.rs` 21 条、全量自检 **50 页 / 2 325 条 / 0 failed**。**真机还没走**：导入一个真实技能目录 → 启用 → 问"按那个流程做" → 落在 workspace 内的写没有确认条、落在 `D:\GitDev\lattice` 的有 → 关掉技能它回到默认做法（记在 `AGENTS.md` §8）。
+[Local development path omitted from public archive.]
 - 明确不做：剪贴板读写、浏览器自动化 / 任意 HTTP 方法、多根 workspace —— 三条各自的反对理由写在 0005 §3；**第四档审批**也不做（把"全权"写成 `approvalMode` 的第四个值，等于让"要不要问"这一个设置兼职表达"能碰什么"）；用户要的是**一个开关**，所以走的是 0009 的模式（存盘、常驻可见、切过去确认一次），代价"会被忘掉"由那条模式条和启动时的一次提示兜。都不是"以后随便加"。
 
 ## v0.13 —— assistant 上桌面（代码已落地，待真机验收）
@@ -740,7 +740,7 @@ v0.5 让**组件**能分发，v0.6 让**目录**存在，但**平台自己**一�
     设置页多了一区 `Dictation`（语音语言状态 + 重新检测 + 打开系统语音设置），
     `dictation_status` 多一个 `reason`（`no_engine` / `no_chinese`）—— 不可用时麦克风不再是
     `disabled`，点它是打开系统设置。见 [design/0032](./design/LAT-0032-dictation-session.md)。
-  - 断言：`tests/dictation.html` **28 条**（命令形状 + `reduceDictation` 的判据 + `reason` 三句话 +
+  - 断言：`tests/dictation.html` **29 条**（命令形状 + `reduceDictation` 的判据 + `reason` 三句话 +
     `dictation_recheck` + 桥表里搜不到 `dictation` + 没有 Rust 时不假装能听）、
     `dictation_policy.rs` **33 条** `rustc --test`（含 4 条 LCID：`lcid_tag` 认 zh-CN/TW/HK/SG、
     非中文不认、分号列表里找中文、`lcid_language` 只给文案用）、
@@ -769,6 +769,27 @@ v0.5 让**组件**能分发，v0.6 让**目录**存在，但**平台自己**一�
     `CABLE Input`、识别器从 `CABLE Output` 收，全程不出声。两条都出了中文，所以"设备输入 →
     识别事件 → 文本"整段是通的，剩下的差异只有真人嗓音。合成音认错得不少（「下午三点」→「3:00PM」），
     那是 54 MB 桌面模型对合成音的口音不匹配，不是链路问题。
+
+### 桌面 UI 重构方向（Phase 4C 第一批，2026-11-03）
+
+以下是已确定的目标方向。Phase 4C 第一批已实现 Dashboard 默认页、Zustand 页面切换、常驻 Workspace、响应式 Sidebar 与手动偏好持久化；Widgets 独立迁移、Settings 独立页面与其余产品方向仍待后续阶段。当前 UI 的实际能力与成熟度仍以源码和 [`reference/maturity.md`](./reference/maturity.md) 为准。
+
+第一批按当前验收范围收尾。`ask` 确认交互未单独验证，Provider 偶发超时的根因未确认；两项仍是开放缺口，不计作通过，详见 [`reference/known-gaps.md`](./reference/known-gaps.md)。
+
+1. **Dashboard 是默认首页。** 已实现；`activeView` 不落盘，每次启动进入 Dashboard。
+2. **Workspace 保留 Canvas。** 已实现；Canvas 在页面切换时保持挂载。
+3. **Widgets 保持为清晰可达的产品区域。** 它继续承载组件发现与管理；与 Workspace 的具体导航层级留待只读 UI 检查和规划确定。
+4. **Unravel 是产品界面的显示名。** 这项命名决策只描述目标 UI，不表示当前界面已经改名。
+5. **Settings 是独立页面。** 目标是独立设置页面，而不是把现有设置面板直接称作已完成的新页面。
+6. **Tasks 插件优先。** 待办相关体验优先通过插件承载；这表示产品方向，不表示现有待办组件已满足该目标。
+
+视觉方向采用暖米白与鼠尾草绿；第一批已落地主题 token 与响应式侧栏。Widgets 独立区域、Unravel 和 Settings 页面仍按上面的产品方向逐步迁移。
+
+第一批验收记录：用户报告 Dashboard / Sidebar、页面切换、Canvas 位置与选中状态、拖动、侧栏折叠与重启偏好、主题、Ctrl+K / Esc，以及 Assistant 独立窗口共存均通过人工验收。Assistant 使用本地 Ollama `qwen3:4b` 普通对话正常；流式回复期间切换 Dashboard / Workspace 后回复完整；关闭并重开 Assistant 后对话正常。主窗口切换为简体中文后，独立 `lattice.clock` 窗口文字同步更新。另在 Assistant 中重试 `placement.front` 成功：脱敏审计记录为 `2026-11-04 00:34:22 +08:00`，`qwen3:4b · tools: placement.front`，HTTP 200；随后 `00:34:28 +08:00` 模型结果 HTTP 200，Assistant 动作卡片显示 `ok: true`，目标实例为 `lattice.clock#7cb83e6d`。日志未记录 Tauri 的 requestId；审计证据结合动作结果确认完整请求往返成功，但不提供 requestId 级日志关联。
+
+自动化验收记录：本轮全量浏览器自动化通过，88 页 / 4,502 条断言 / 0 失败；`tests/navigation.html` 12/12、`tests/schedule.html` 31/31、`tests/dictation.html` 29/29。另有 stopwatch 60/60、focus 与 focus-goal 合计 80/80、clock-zones 41/41。Workspace 隐藏只暂停显式选择 `workspaceVisibleOnly` 的可视刷新，未选择该策略的旧订阅保持原行为；恢复时每条可视订阅立即补一拍并从恢复时刻重新计时，不累积隐藏期间的补发。Dictation 缺失的 Tauri Event Plugin Mock 仅在测试环境补齐。
+
+本轮 `typecheck`、`check:guards`、`check:tokens`、`check:docs` 均通过。跨窗口语言同步与一次 Agent 动作往返另有 Windows Tauri 人工验收证据。尚未单独验收 `ask` 模式下确认卡片的展示、允许 / 拒绝交互；Assistant 曾出现一次 Provider 超时，之后对话恢复，但超时根因尚未确认。成功的 `placement.front` 重试不代表 `ask` 确认交互专项已验收；这些未完成项不改写为通过。
 
 明确不排：账号、云同步、组件市场首页、macOS / Linux。前三个要服务端，而"没有服务端"是 v0.5 的整个前提；第四个等于重写窗口层。
 

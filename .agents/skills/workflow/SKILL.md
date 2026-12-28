@@ -6,6 +6,8 @@ whenToUse: 接到一件还没拆开的活、判断这次要不要先调查或先
 
 # 一件活的六阶
 
+> **Compatibility notice:** The current workflow authority is [`development-workflow`](../development-workflow/SKILL.md). This legacy file remains at its original path for existing repository links; do not use its workflow details as a second policy source. Git operations are governed by [`git-safety`](../git-safety/SKILL.md).
+
 判据不在这里：不许碰什么在 [AGENTS.md](../../../AGENTS.md) 第 4 节（`INV-n`，全文在 [docs/INVARIANTS.md](../../../docs/INVARIANTS.md)），怎么验在第 11 节 + [docs/reference/verify.md](../../../docs/reference/verify.md)，新内容写成哪份文档在 [docs/README.md](../../../docs/README.md) 第三节。这一份只给**顺序**，和**哪一档可以少走几阶**。
 
 ## 0. 为什么要有个顺序

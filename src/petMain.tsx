@@ -13,10 +13,9 @@
  *
  * # 这一版做到哪
  *
- * 读皮肤 → 画一帧静止姿态（含五官）→ 算轮廓报给平台（点得透、点得到）→
- * 跟着姿态换脸 → 点她做皮肤声明的那个动作。
- * **动画（弹簧、变形器、走路、眨眼）是下一片**；这一片先把
- * "平台功能真的在桌面上站起来了"这件事做实。
+ * 读皮肤 → 绘制 ArtLayer 与表情 → 按 posture 播放平台 fallback motion →
+ * 同步透明点击轮廓 → 点她做皮肤声明的动作。皮肤专属的节点轨道仍由外部 Rig Mapping 提供；
+ * 没有来源证据时不推断尾根、关节或隐藏图层。
  */
 
 import { invoke } from "@tauri-apps/api/core";
@@ -27,12 +26,20 @@ import {
   expressionFor,
   fit,
   partsFor,
+  POSTURES,
   unionBox,
   type PetModel,
   type PetRegionPart,
 } from "./runtime/pet/model";
 import { paintFace } from "./runtime/pet/face";
 import { drawPose, loadTextures, measureRegion } from "./runtime/pet/rig";
+import {
+  evaluateAnimation,
+  evaluateRig,
+  motionForPosture,
+  type Affine2D,
+  type RigNode,
+} from "./runtime/pet/animation";
 
 /** `pet_boot` 的返回。和 Rust 那边的 `PetBoot` 一一对应。 */
 interface PetBoot {
@@ -49,6 +56,17 @@ interface PetBoot {
     ignored: string[];
   };
 }
+
+interface PhysicalRegionPart {
+  kind: "rect";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+let pendingRegionParts: PhysicalRegionPart[] | null = null;
+let drainingRegionQueue = false;
 
 /**
  * 皮肤资源的基地址。
@@ -74,15 +92,32 @@ function canvasOf(): HTMLCanvasElement {
  * **坐标是物理像素**（`desktop::RegionPart` 那个口径），所以要乘 DPI ——
  * 报逻辑像素的症状是高 DPI 屏上只有左上角那一小块能点。
  */
-async function pushRegion(parts: PetRegionPart[], dpr: number): Promise<void> {
-  const physical = parts.map((part) => ({
+function pushRegion(parts: PetRegionPart[], dpr: number): void {
+  pendingRegionParts = parts.map((part) => ({
     kind: "rect" as const,
     x: Math.round(part.x * dpr),
     y: Math.round(part.y * dpr),
     w: Math.max(1, Math.round(part.w * dpr)),
     h: Math.max(1, Math.round(part.h * dpr)),
   }));
-  await invoke("pet_set_region", { parts: physical });
+  if (drainingRegionQueue) return;
+  drainingRegionQueue = true;
+
+  void (async () => {
+    try {
+      while (pendingRegionParts) {
+        const next = pendingRegionParts;
+        pendingRegionParts = null;
+        try {
+          await invoke("pet_set_region", { parts: next });
+        } catch (error) {
+          console.error("[pet] region update failed:", error);
+        }
+      }
+    } finally {
+      drainingRegionQueue = false;
+    }
+  })();
 }
 
 async function main(): Promise<void> {
@@ -113,8 +148,16 @@ async function main(): Promise<void> {
 
   // 当前那张脸。`null` = 这份皮肤没有表情层，那就只画部件。
   let face = paintFace(model, textures, expressionFor(boot.skin.postures, "idle") ?? "neutral");
+  const modelBounds = unionBox(parts);
+  const scenePivot = model.pivots?.body ?? [modelBounds[0] + modelBounds[2] / 2, modelBounds[1] + modelBounds[3]];
+  const sceneRig: RigNode[] = [{ id: "scene", parent: null, pivot: scenePivot }];
+  let activePosture = "idle";
+  let activeClip = motionForPosture(activePosture);
+  let clipStartedAt = performance.now();
+  let sceneTransform: Affine2D = evaluateRig(sceneRig, evaluateAnimation(activeClip, 0)).scene;
+  let lastRegionUpdateAt = 0;
 
-  const render = (): void => {
+  const render = (forceRegion = false): void => {
     const dpr = window.devicePixelRatio || 1;
     const width = window.innerWidth;
     const height = window.innerHeight;
@@ -129,15 +172,60 @@ async function main(): Promise<void> {
     // 之后所有绘制都在 CSS 像素里，不用到处乘 dpr
     ctx.scale(dpr, dpr);
 
-    drawPose(ctx, parts, textures, fit(unionBox(parts), width, height, scale), face);
+    drawPose(ctx, parts, textures, fit(modelBounds, width, height, scale), face, {
+      scene: sceneTransform,
+    });
 
-    void pushRegion(measureRegion(parts, textures, width, height, { scale, face }), dpr);
+    const now = performance.now();
+    // The alpha mask is a 6px grid and the motion is sub-pixel at display scale. Rebuild it
+    // at a bounded cadence instead of sending a window-region IPC on every animation frame.
+    if (forceRegion || now - lastRegionUpdateAt >= 120) {
+      lastRegionUpdateAt = now;
+      pushRegion(measureRegion(parts, textures, width, height, { scale, face, scene: sceneTransform }), dpr);
+    }
   };
 
-  render();
+  render(true);
 
   // 窗口尺寸变了（换皮肤、换 DPI）就整条重来一遍 —— 轮廓和拟合都跟着窗口走
-  window.addEventListener("resize", render);
+  window.addEventListener("resize", () => render(true));
+
+  const sampleScene = (now: number): void => {
+    let elapsed = now - clipStartedAt;
+    if (!activeClip.loop && elapsed >= activeClip.durationMs) {
+      activeClip = motionForPosture("idle");
+      clipStartedAt = now;
+      elapsed = 0;
+    }
+    const locals = evaluateAnimation(activeClip, elapsed);
+    sceneTransform = evaluateRig(sceneRig, locals).scene;
+  };
+
+  let animationFrame = 0;
+  const animate = (now: number): void => {
+    if (document.hidden) {
+      animationFrame = 0;
+      return;
+    }
+    sampleScene(now);
+    render();
+    animationFrame = requestAnimationFrame(animate);
+  };
+
+  const visibilityChanged = (): void => {
+    if (document.hidden) {
+      cancelAnimationFrame(animationFrame);
+      animationFrame = 0;
+      return;
+    }
+    clipStartedAt = performance.now();
+    sampleScene(clipStartedAt);
+    render(true);
+    if (animationFrame === 0) animationFrame = requestAnimationFrame(animate);
+  };
+
+  document.addEventListener("visibilitychange", visibilityChanged);
+  if (!document.hidden) animationFrame = requestAnimationFrame(animate);
 
   /**
    * 姿态换了就换脸。
@@ -150,12 +238,16 @@ async function main(): Promise<void> {
    */
   const applyPosture = (posture: string): void => {
     document.documentElement.dataset.posture = posture;
+    activePosture = POSTURES.includes(posture as (typeof POSTURES)[number]) ? posture : "idle";
+    activeClip = motionForPosture(activePosture);
+    clipStartedAt = performance.now();
+    sampleScene(clipStartedAt);
     const next = expressionFor(boot.skin.postures, posture);
-    if (!next) return;
-    const painted = paintFace(model, textures, next);
-    if (!painted) return;
-    face = painted;
-    render();
+    if (next) {
+      const painted = paintFace(model, textures, next);
+      if (painted) face = painted;
+    }
+    render(true);
   };
 
   await listen<{ posture: string }>("lattice:presence", (event) => {

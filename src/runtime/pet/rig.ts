@@ -1,13 +1,12 @@
 /**
- * 桌宠的 Canvas2D 渲染器 —— `render: "rig"` 这一档。
+ * 桌宠的 Canvas2D Renderer —— `render: "rig"` 这一档。
  *
- * # 这一版画的是"静止姿态"，而静止姿态不是占位图
+ * # 静止姿态是基础帧，变换叠在基础帧之上
  *
- * 骨骼的 25 个部件各有一张贴图和一个矩形；**弹簧和变形器在静止时是恒等变换**
- * （`x = 0`、`v = 0`），所以"她站着不动"这件事本身就等于"按 z 序把 25 张贴图
- * 各画到自己的矩形里"。走路、拖拽、眨眼是加在这一层之上的动画，不是画法的前提。
+ * ArtLayer 各有一张贴图和一个矩形；静止时 RigNode 变换为恒等矩阵，绘制结果就是
+ * 按 z 序重组原位素材。Scene 和 RigNode 变换应用在同一绘制路径上，轮廓测量也复用它。
  *
- * 所以这个文件是**能用的第一版**，不是脚手架：它画出来的就是她站着的样子。
+ * 没有动画时这条路径仍然逐像素保持静止姿态；动画不需要另一套 Renderer。
  *
  * # 五官是画上去的，不是贴上去的
  *
@@ -33,7 +32,6 @@ import {
   FACE_PART_ID,
   featKey,
   fit,
-  place,
   runsFromMask,
   texPath,
   unionBox,
@@ -42,12 +40,20 @@ import {
   type PetRegionPart,
 } from "./model";
 import { featFiles } from "./face";
+import { IDENTITY_AFFINE, type Affine2D } from "./animation";
 
 /** 轮廓网格的边长（画布像素）。6 是折中：再细就快逐像素，区域重建会掉帧。 */
 export const CELL = 6;
 
 /** alpha 低于它算"没有她"。和 `build-masks.py` 的 `ALPHA=8` 同一个门槛。 */
 export const ALPHA_THRESHOLD = 8;
+
+export interface PoseTransforms {
+  /** Whole-character transform, in model coordinates. */
+  scene?: Affine2D;
+  /** World transforms keyed by the RigNode name stored on an ArtLayer's `parent`. */
+  nodes?: Readonly<Record<string, Affine2D>>;
+}
 
 /**
  * 把皮肤目录里的贴图全部读进来 —— 部件的，以及表情层的。
@@ -100,7 +106,7 @@ export async function loadTextures(
 }
 
 /**
- * 画一帧静止姿态。
+ * 画一帧姿态；缺少变换时就是素材的静止姿态。
  *
  * 按 `z` 从小到大 —— 小的在下。这个顺序是皮肤数据里的，不是平台猜的：
  * 换一只形象，前后关系跟着 `model.json` 走，渲染器一行都不用改。
@@ -114,21 +120,35 @@ export function drawPose(
   textures: Map<string, HTMLImageElement>,
   layout: ReturnType<typeof fit>,
   face?: HTMLCanvasElement | null,
+  transforms: PoseTransforms = {},
 ): void {
   const ordered = [...parts].sort((a, b) => a.z - b.z);
+  ctx.save();
+  ctx.translate(layout.ox, layout.oy);
+  ctx.scale(layout.k, layout.k);
+  ctx.transform(...(transforms.scene ?? IDENTITY_AFFINE));
+
   for (const part of ordered) {
-    const [x, y, w, h] = place(layout, part.box);
+    const [x, y, w, h] = part.box;
     if (w <= 0 || h <= 0) continue;
+
+    ctx.save();
+    const node = transforms.nodes && Object.prototype.hasOwnProperty.call(transforms.nodes, part.parent)
+      ? transforms.nodes[part.parent]
+      : undefined;
+    if (node) ctx.transform(...node);
 
     if (part.id === FACE_PART_ID) {
       if (face) ctx.drawImage(face, x, y, w, h);
+      ctx.restore();
       continue;
     }
 
     const image = textures.get(part.id);
-    if (!image) continue;
-    ctx.drawImage(image, x, y, w, h);
+    if (image) ctx.drawImage(image, x, y, w, h);
+    ctx.restore();
   }
+  ctx.restore();
 }
 
 /**
@@ -145,9 +165,9 @@ export function measureRegion(
   textures: Map<string, HTMLImageElement>,
   width: number,
   height: number,
-  options: { scale?: number; face?: HTMLCanvasElement | null } = {},
+  options: { scale?: number; face?: HTMLCanvasElement | null } & PoseTransforms = {},
 ): PetRegionPart[] {
-  const { scale = 1, face = null } = options;
+  const { scale = 1, face = null, scene, nodes } = options;
   const cols = Math.max(1, Math.ceil(width / CELL));
   const rows = Math.max(1, Math.ceil(height / CELL));
 
@@ -158,7 +178,7 @@ export function measureRegion(
   if (!ctx) return [];
 
   const layout = fit(unionBox(parts), width, height, scale);
-  drawPose(ctx, parts, textures, layout, face);
+  drawPose(ctx, parts, textures, layout, face, { scene, nodes });
 
   let pixels: Uint8ClampedArray;
   try {

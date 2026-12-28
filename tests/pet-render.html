@@ -57,6 +57,7 @@
         texPath,
         unionBox,
       } from "/src/runtime/pet/model.ts";
+      import { evaluateAnimation, evaluateRig, motionForPosture, transformPoint } from "/src/runtime/pet/animation.ts";
 
       const lines = [];
       const log = (ok, text) => lines.push(`${ok ? "PASS" : "FAIL"} ${text}`);
@@ -64,6 +65,103 @@
         log(JSON.stringify(actual) === JSON.stringify(expected), `${text} → ${JSON.stringify(actual)}`);
       const near = (actual, expected, text, tolerance = 0.001) =>
         log(Math.abs(actual - expected) <= tolerance, `${text} → ${actual}（期望 ≈${expected}）`);
+
+      // ---- 动画轨道：插值与通道合成 --------------------------------------
+      const motion = evaluateAnimation(
+        {
+          durationMs: 1000,
+          loop: true,
+          tracks: [
+            {
+              node: "body",
+              channel: "base",
+              keyframes: [
+                { timeMs: 0, translation: [0, 0], rotation: 0, scale: [1, 1] },
+                { timeMs: 1000, translation: [8, 4], rotation: 0.4, scale: [3, 3] },
+              ],
+            },
+            {
+              node: "body",
+              channel: "secondary",
+              keyframes: [
+                { timeMs: 0, translation: [2, 0], rotation: -0.2, scale: [1, 0.5] },
+                { timeMs: 1000, translation: [6, 4], rotation: 0.2, scale: [1, 0.5] },
+              ],
+            },
+            {
+              node: "body",
+              channel: "overlay",
+              keyframes: [{ timeMs: 0, translation: [500, 500], rotation: 2, scale: [9, 9] }],
+            },
+          ],
+        },
+        500,
+      );
+      eq(
+        motion.body,
+        { translation: [8, 4], rotation: 0.2, scale: [2, 1] },
+        "Base 与 Secondary 插值后平移/旋转相加、缩放相乘，保留的 Overlay 不参与绘制",
+      );
+      eq(
+        evaluateAnimation(
+          {
+            durationMs: 1000,
+            loop: true,
+            tracks: [{
+              node: "body",
+              channel: "base",
+              keyframes: [
+                { timeMs: 0, translation: [0, 0] },
+                { timeMs: 500, translation: [5, 0] },
+                { timeMs: 800, translation: [0, 0] },
+              ],
+            }],
+          },
+          1250,
+        ).body.translation,
+        [2.5, 0],
+        "循环轨道把越过时长的时间折回片段开头",
+      );
+      log(!motionForPosture("done").loop, "done 是一次性动作，完成后由播放层回到 idle");
+      eq(motionForPosture("unknown"), motionForPosture("idle"), "未登记姿态使用 idle 动作兜底");
+      const seamClip = {
+        durationMs: 1000,
+        loop: true,
+        tracks: [{
+          node: "tail",
+          channel: "secondary",
+          keyframes: [
+            { timeMs: 200, translation: [2, 0] },
+            { timeMs: 800, translation: [8, 0] },
+          ],
+        }],
+      };
+      near(evaluateAnimation(seamClip, 0).tail.translation[0], 5, "循环片段在首尾关键帧之间平滑插值");
+      near(evaluateAnimation(seamClip, 900).tail.translation[0], 6.5, "循环片段末端插值回首帧");
+
+      // ---- RigNode hierarchy 与原画 Pivot --------------------------------
+      const worldRig = evaluateRig(
+        [
+          { id: "tail", parent: "body", pivot: [1, 0] },
+          { id: "body", parent: null, pivot: [0, 0] },
+        ],
+        {
+          body: { translation: [10, 0], rotation: 0, scale: [1, 1] },
+          tail: { translation: [0, 0], rotation: Math.PI / 2, scale: [1, 1] },
+        },
+      );
+      const tailPoint = transformPoint(worldRig.tail, [2, 0]);
+      near(tailPoint[0], 11, "子节点继承父节点位移，并绕自己的原画 Pivot 旋转（x）");
+      near(tailPoint[1], 1, "子节点继承父节点位移，并绕自己的原画 Pivot 旋转（y）");
+      let unknownNodeRejected = false;
+      try {
+        evaluateRig([{ id: "body", parent: null, pivot: [0, 0] }], {
+          tail: { translation: [0, 0], rotation: 0, scale: [1, 1] },
+        });
+      } catch {
+        unknownNodeRejected = true;
+      }
+      log(unknownNodeRejected, "动画引用不到当前角色 RigNode 时明确拒绝，不静默丢弃");
 
       // ---- 并集 ----------------------------------------------------------
       eq(unionBox([]), [0, 0, 1, 1], "空部件表给一个 1×1，不返回 Infinity");
