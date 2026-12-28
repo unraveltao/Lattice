@@ -14,6 +14,7 @@
 | **过去** | 哪些决定被现实撞翻过 | [`ROADMAP.md`](./ROADMAP.md)「被推翻的十个决定」 | 同上，先看这里再动手 |
 | **过去** | 已定案的推理（`accepted` / `superseded`） | [`design/`](./design/) | 想知道当时否掉了什么 |
 | **过去** | 2026-11-02 源码审查、问题证据与验证边界 | [源码审查](./reference/review-2026-11-02.md) | 复核本次发现与安排修复的人 |
+| **过去** | 2026-11-09 Xinglong Pet Runtime 审查、素材定位、静态展示及桌面窗口交付状态 | [Runtime Review](./reference/xinglong-runtime-review.md)、[素材定位](./reference/xinglong-source-discovery.md)、[静态展示 QA](./reference/xinglong-static-display-qa.md)、[动画实现状态](./reference/xinglong-animation-implementation.md)、[PET-XINGLONG-002 端到端报告](./reference/xinglong-end-to-end-delivery-report.md)、[PET-XINGLONG-004-R1 桌面 Pet 报告](./reference/xinglong-desktop-pet-end-to-end-report.md) | 接手星珑 Pet 实施或复核阶段结果的人 |
 | **过去** | 2026-11-02 这次发布准备：跑了什么、没跑什么、卡在哪儿 | [发布准备](./release/RELEASE-READINESS.md) | 决定下一版能不能发、要先修哪一条的人 |
 | **过去** | 每个版本对外说了什么（发布了哪些版本、各自带什么） | [`../CHANGELOG.md`](../CHANGELOG.md) | 想知道这一版能拿到什么、有什么已知问题的人 |
 | **过去** | 每个版本当时怎么做的、验到什么程度 | [`reference/history.md`](./reference/history.md) | 想知道某段代码当初是怎么撞出来的 |

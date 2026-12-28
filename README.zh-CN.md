@@ -215,7 +215,7 @@ npm run tauri:build  # NSIS 安装包 + 更新产物
 | --- | --- |
 | 官方组件 | 24 |
 | 权限 | 15 |
-| Tauri 命令 | 128 |
+| Tauri 命令 | 130 |
 | 浏览器断言 | 87 页 4 483 条 |
 | Rust 单测 | 618 |
 | 记下来的坑 | 133 |
@@ -226,7 +226,7 @@ npm run tauri:build  # NSIS 安装包 + 更新产物
 
 | 部分 | 行数 |
 | --- | --- |
-| TypeScript | 30 543 行 |
+| TypeScript | 30 935 行 |
 | CSS | 7 479 行 |
 | Rust | 34 096 行 |
 | SDK | 961 行 |

@@ -20,7 +20,7 @@
         /* 区域窗必须逐像素透明：不透明的话区域之内没被画到的像素会被
            WebView2 用窗口底色填上，浅色壁纸上就是她周围一圈黑框。 */
         background: transparent;
-        /* 拖拽由平台算位移（`window.moveBy` 那条），不让浏览器抢指针手势 */
+        /* 拖拽交给 Tauri 原生窗口 API，避免页面滚动或文本选择抢走手势。 */
         user-select: none;
         -webkit-user-select: none;
       }

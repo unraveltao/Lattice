@@ -21,6 +21,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import {
   DEFAULT_SCALE,
@@ -33,6 +34,8 @@ import {
 } from "./runtime/pet/model";
 import { paintFace } from "./runtime/pet/face";
 import { drawPose, loadTextures, measureRegion } from "./runtime/pet/rig";
+
+const XINGLONG_MAIN_SHA256 = "fe2c1d4dc50c57446a514d0dd4fe666dd7791d919d26d0032f9ac7e1a792b394";
 
 /** `pet_boot` 的返回。和 Rust 那边的 `PetBoot` 一一对应。 */
 interface PetBoot {
@@ -91,17 +94,37 @@ async function main(): Promise<void> {
   // 报一个空轮廓 —— 一块透明的、点得透的区域，比一块吃点击的空白好。
   if (!boot) {
     await invoke("pet_set_region", { parts: [] });
+    await invoke("pet_runtime_report", {
+      skinId: "xinglong",
+      error: "No selected pet skin is available to render.",
+    });
     return;
   }
 
   const base = `${skinBase()}${boot.skin.id}/`;
   const response = await fetch(`${base}${boot.skin.data}`);
   if (!response.ok) {
-    console.error(`[pet] could not load ${boot.skin.data}: ${response.status}`);
-    return;
+    throw new Error(`Could not load ${boot.skin.data}: ${response.status}`);
   }
   const model = (await response.json()) as PetModel;
   const parts = partsFor(model);
+
+  // The frozen Xinglong illustration is pinned by digest. Verify the same named
+  // texture served by the pet protocol before accepting the renderer as loaded.
+  if (boot.skin.id === "xinglong") {
+    if (parts.length !== 1 || parts[0].tex !== "xinglong-main" || parts[0].src) {
+      throw new Error("Xinglong model does not reference the frozen main illustration.");
+    }
+    const imageResponse = await fetch(`${base}tex/xinglong-main.png`);
+    if (!imageResponse.ok) throw new Error(`Could not load Xinglong texture: ${imageResponse.status}`);
+    const bytes = await imageResponse.arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const actual = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (actual !== XINGLONG_MAIN_SHA256) {
+      throw new Error(`Xinglong texture SHA-256 mismatch: ${actual}`);
+    }
+  }
+
   const { textures, missing } = await loadTextures(base, parts, model.feat);
   if (missing.length > 0) {
     // 少一张不致命，但一定要留痕：症状是"她少了半边"，而那种问题没人报得清。
@@ -123,7 +146,7 @@ async function main(): Promise<void> {
     canvas.height = Math.max(1, Math.round(height * dpr));
 
     const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) throw new Error("Could not create the Pet canvas renderer.");
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     // 之后所有绘制都在 CSS 像素里，不用到处乘 dpr
@@ -135,6 +158,10 @@ async function main(): Promise<void> {
   };
 
   render();
+  await invoke("pet_runtime_report", {
+    skinId: boot.skin.id,
+    error: missing.length > 0 ? `Missing texture resources: ${missing.join(", ")}` : null,
+  });
 
   // 窗口尺寸变了（换皮肤、换 DPI）就整条重来一遍 —— 轮廓和拟合都跟着窗口走
   window.addEventListener("resize", render);
@@ -175,7 +202,37 @@ async function main(): Promise<void> {
    * 只认 `click`，不认 `doubleClick`：一次双击会先触发两次 click，两套手势
    * 同时声明就会两个动作都跑。等动画那一层有了拖拽，再一起处理手势的互斥。
    */
+  let pointerStart: { x: number; y: number } | null = null;
+  let moved = false;
+  window.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    pointerStart = { x: event.screenX, y: event.screenY };
+    moved = false;
+    void getCurrentWindow().startDragging().catch((error: unknown) => {
+      console.error("[pet] window drag failed:", error);
+    });
+  });
+  const finishPointer = (): void => {
+    if (!pointerStart) return;
+    pointerStart = null;
+    if (moved) {
+      void invoke("pet_save_rect").catch((error: unknown) => {
+        console.error("[pet] could not save window position:", error);
+      });
+      window.setTimeout(() => {
+        moved = false;
+      }, 0);
+    }
+  };
+  window.addEventListener("pointermove", (event) => {
+    if (!pointerStart) return;
+    if (Math.hypot(event.screenX - pointerStart.x, event.screenY - pointerStart.y) > 4) moved = true;
+  });
+  window.addEventListener("pointerup", finishPointer);
+  window.addEventListener("pointercancel", finishPointer);
+
   window.addEventListener("click", () => {
+    if (moved) return;
     const action = boot.skin.actions.find((entry) => entry.gesture === "click")?.action;
     if (!action || action === "none") return;
     void invoke("pet_act", { action }).catch((error: unknown) => {
@@ -186,6 +243,10 @@ async function main(): Promise<void> {
 
 void main().catch((error: unknown) => {
   console.error("[pet] boot failed:", error);
+  void invoke("pet_runtime_report", {
+    skinId: "xinglong",
+    error: error instanceof Error ? error.message : String(error),
+  }).catch(() => {});
   // 启动失败也要把轮廓清空：一块透明的空窗比一块吃点击的空白好
   void invoke("pet_set_region", { parts: [] }).catch(() => {});
 });

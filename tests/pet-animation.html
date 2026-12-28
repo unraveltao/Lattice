@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>pet animation test</title>
+    <style>
+      body { margin: 0; background: #0d0d10; color: #e9e8e3; font: 12px/1.6 ui-monospace, monospace; padding: 14px 16px; }
+      .ok { color: #5dcaa5; } .bad { color: #f09595; } pre { margin: 0; }
+    </style>
+  </head>
+  <body>
+    <pre id="out">running…</pre>
+    <script type="module">
+      import { evaluatePetAnimation, validatePetAnimationSet } from "/src/runtime/pet/animation.ts";
+      import { drawPose } from "/src/runtime/pet/rig.ts";
+
+      const lines = [];
+      const log = (ok, text) => lines.push(`${ok ? "PASS" : "FAIL"} ${text}`);
+      const near = (actual, expected, text, epsilon = 0.001) => log(
+        Math.abs(actual - expected) <= epsilon,
+        `${text} → ${actual}（期望 ≈${expected}）`,
+      );
+
+      const source = {
+        nodes: [
+          { id: "root", parent: null, pivot: [0, 0] },
+          { id: "tail", parent: "root", pivot: [10, 0] },
+        ],
+        clips: {
+          idle: {
+            durationMs: 100,
+            loop: true,
+            channels: {
+              base: [{ nodeId: "root", keyframes: [{ timeMs: 0 }, { timeMs: 100, rotation: Math.PI }] }],
+              overlay: [{ nodeId: "tail", keyframes: [{ timeMs: 0 }, { timeMs: 100, rotation: Math.PI / 2 }] }],
+            },
+          },
+          once: {
+            durationMs: 100,
+            loop: false,
+            channels: { base: [{ nodeId: "root", keyframes: [{ timeMs: 0 }, { timeMs: 100, x: 20 }] }] },
+          },
+          seam: {
+            durationMs: 100,
+            loop: true,
+            channels: {
+              base: [{ nodeId: "root", keyframes: [{ timeMs: 20, x: 20 }, { timeMs: 80, x: 80 }] }],
+            },
+          },
+          nestedPivot: {
+            durationMs: 100,
+            loop: false,
+            channels: {
+              base: [{ nodeId: "root", keyframes: [{ timeMs: 0 }, { timeMs: 100, rotation: Math.PI / 2 }] }],
+              overlay: [{ nodeId: "tail", keyframes: [{ timeMs: 0 }, { timeMs: 100, rotation: Math.PI / 2 }] }],
+            },
+          },
+        },
+      };
+      const validation = validatePetAnimationSet(source);
+      log(validation.ok, "accepts a valid character-owned animation set");
+      if (validation.ok) {
+        const midpoint = evaluatePetAnimation(validation.value, "once", 50);
+        near(midpoint.world.get("root")[4], 10, "interpolates translation at the midpoint");
+        const end = evaluatePetAnimation(validation.value, "once", 500);
+        near(end.world.get("root")[4], 20, "non-looping clip clamps at its final keyframe");
+        const wrapped = evaluatePetAnimation(validation.value, "idle", 125);
+        const expectedAngle = (Math.PI * 25) / 100;
+        near(wrapped.world.get("root")[1], Math.sin(expectedAngle), "looping clip wraps elapsed time");
+        // Root rotation + tail overlay rotation compose through the parent hierarchy.
+        const composed = evaluatePetAnimation(validation.value, "idle", 50);
+        const tailMatrix = composed.world.get("tail");
+        near(tailMatrix[0], Math.cos((Math.PI / 2) + (Math.PI / 4)), "parent and child rotation compose");
+        near(tailMatrix[1], Math.sin((Math.PI / 2) + (Math.PI / 4)), "child inherits parent rotation");
+
+        const seamStart = evaluatePetAnimation(validation.value, "seam", 0);
+        const seamBeforeEnd = evaluatePetAnimation(validation.value, "seam", 99);
+        near(seamStart.world.get("root")[4], 50, "loop interpolates through the gap before its first keyframe");
+        near(seamBeforeEnd.world.get("root")[4], 51.5, "loop interpolates through the gap after its last keyframe");
+
+        const nested = evaluatePetAnimation(validation.value, "nestedPivot", 100);
+        const transformPoint = (matrix, [x, y]) => [
+          matrix[0] * x + matrix[2] * y + matrix[4],
+          matrix[1] * x + matrix[3] * y + matrix[5],
+        ];
+        const parentAnchor = transformPoint(nested.world.get("root"), [10, 0]);
+        const childAnchor = transformPoint(nested.world.get("tail"), [10, 0]);
+        near(childAnchor[0], parentAnchor[0], "nonzero child Pivot stays attached to the transformed parent anchor (x)");
+        near(childAnchor[1], parentAnchor[1], "nonzero child Pivot stays attached to the transformed parent anchor (y)");
+      }
+      log(evaluatePetAnimation(source, "missing", 0) === null, "unknown clip safely returns null");
+      log(evaluatePetAnimation(source, "toString", 0) === null, "prototype property names are not animation clips");
+
+      const cyclic = validatePetAnimationSet({
+        nodes: [{ id: "a", parent: "b", pivot: [0, 0] }, { id: "b", parent: "a", pivot: [0, 0] }],
+        clips: { idle: { durationMs: 10, loop: true, channels: {} } },
+      });
+      log(!cyclic.ok && cyclic.errors.some((error) => error.includes("cycle")), "rejects cyclic Rig hierarchy");
+      const invalidTrack = validatePetAnimationSet({
+        nodes: [{ id: "root", parent: null, pivot: [0, 0] }],
+        clips: { idle: { durationMs: 10, loop: true, channels: { base: [{ nodeId: "missing", keyframes: [{ timeMs: 0 }] }] } } },
+      });
+      log(!invalidTrack.ok && invalidTrack.errors.some((error) => error.includes("missing node")), "rejects tracks targeting unknown Rig nodes");
+
+      // Renderer integration: the optional world matrix rotates a part around its model-space pivot.
+      const fixture = document.createElement("canvas");
+      fixture.width = 2; fixture.height = 2;
+      const fixtureCtx = fixture.getContext("2d");
+      fixtureCtx.fillStyle = "#ff0000";
+      fixtureCtx.fillRect(0, 0, 2, 2);
+      const output = document.createElement("canvas");
+      output.width = 20; output.height = 20;
+      const outputCtx = output.getContext("2d", { willReadFrequently: true });
+      const part = { id: "sample", tex: "sample", z: 1, parent: "root", grid: [1, 1], box: [10, 0, 2, 2] };
+      drawPose(outputCtx, [part], new Map([["sample", fixture]]), { k: 1, ox: 0, oy: 0 });
+      const staticPixels = outputCtx.getImageData(10, 0, 1, 1).data;
+      log(staticPixels[0] === 255 && staticPixels[3] === 255, "keeps legacy static draw path when pose is omitted");
+      outputCtx.clearRect(0, 0, 20, 20);
+      drawPose(outputCtx, [part], new Map([["sample", fixture]]), { k: 1, ox: 0, oy: 0 }, null, {
+        world: new Map([["root", [0, 1, -1, 0, 10, 0]]]),
+      });
+      const animatedPixels = outputCtx.getImageData(10, 10, 1, 1).data;
+      log(animatedPixels[0] === 255 && animatedPixels[3] === 255, "Canvas2D renderer applies animated parent transform");
+
+      document.getElementById("out").innerHTML = lines
+        .map((line) => `<span class="${line.startsWith("PASS") ? "ok" : "bad"}">${line}</span>`)
+        .join("\n");
+      window.__done = true;
+    </script>
+  </body>
+</html>

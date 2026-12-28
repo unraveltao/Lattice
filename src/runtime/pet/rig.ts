@@ -41,6 +41,7 @@ import {
   type PetPart,
   type PetRegionPart,
 } from "./model";
+import type { PetPose } from "./animation";
 import { featFiles } from "./face";
 
 /** 轮廓网格的边长（画布像素）。6 是折中：再细就快逐像素，区域重建会掉帧。 */
@@ -114,20 +115,37 @@ export function drawPose(
   textures: Map<string, HTMLImageElement>,
   layout: ReturnType<typeof fit>,
   face?: HTMLCanvasElement | null,
+  pose?: PetPose | null,
 ): void {
   const ordered = [...parts].sort((a, b) => a.z - b.z);
   for (const part of ordered) {
+    const [modelX, modelY, modelW, modelH] = part.box;
     const [x, y, w, h] = place(layout, part.box);
     if (w <= 0 || h <= 0) continue;
 
+    const matrix = pose?.world.get(part.parent);
+    if (matrix) {
+      ctx.save();
+      ctx.translate(layout.ox, layout.oy);
+      ctx.scale(layout.k, layout.k);
+      ctx.transform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
+    }
+
     if (part.id === FACE_PART_ID) {
-      if (face) ctx.drawImage(face, x, y, w, h);
+      if (face) {
+        if (matrix) ctx.drawImage(face, modelX, modelY, modelW, modelH);
+        else ctx.drawImage(face, x, y, w, h);
+      }
+      if (matrix) ctx.restore();
       continue;
     }
 
     const image = textures.get(part.id);
-    if (!image) continue;
-    ctx.drawImage(image, x, y, w, h);
+    if (image) {
+      if (matrix) ctx.drawImage(image, modelX, modelY, modelW, modelH);
+      else ctx.drawImage(image, x, y, w, h);
+    }
+    if (matrix) ctx.restore();
   }
 }
 

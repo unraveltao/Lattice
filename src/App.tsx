@@ -275,11 +275,9 @@ export default function App() {
    * 桌宠（伴侣）在不在桌面上。`null` = 还没问过平台。
    *
    * **它不是一个组件**（LAT-0041）：桌宠是平台自己的一扇窗，和 assistant 小窗、
-   * 听写浮钮同一类。所以顶栏这里是它**唯一**的入口 —— 用户没法"摆上去"，
-   * 只能从这里放出来或收起来。
+   * 听写浮钮同一类。设置页的 Pet 分区负责详细管理，这里保留一个快速开关。
    *
-   * 状态归 `pet-state.json` 所有，这里只是读一份镜像。两颗按钮（这里和设置页
-   * 的 Companion 一节）写的是同一个字段，所以关掉再回来不会出现两边说法不同。
+   * 可见状态由 Rust 查询原生窗口，这里只显示最近一次查询结果。
    */
   const [petHidden, setPetHidden] = useState<boolean | null>(null);
 
@@ -291,13 +289,35 @@ export default function App() {
       .catch(() => setPetHidden(null));
   }, []);
 
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen("lattice:pet-status", () => {
+      void invoke<{ hidden: boolean }>("pet_state")
+        .then((state) => setPetHidden(state.hidden))
+        .catch(() => setPetHidden(null));
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   const toggleCompanion = useCallback(() => {
     if (!isTauri()) return;
-    const next = petHidden !== false;
-    void invoke<{ hidden: boolean }>("pet_set_hidden", { hidden: next })
+    void invoke<{ hidden: boolean }>("pet_state")
+      .then(async ({ hidden }) => {
+        if (!hidden) return invoke<{ hidden: boolean }>("pet_set_hidden", { hidden: true });
+        await invoke("pet_choose", { skinId: "xinglong" });
+        return invoke<{ hidden: boolean }>("pet_set_hidden", { hidden: false });
+      })
       .then((state) => setPetHidden(state.hidden))
       .catch((error) => console.error("failed to toggle the companion", error));
-  }, [petHidden]);
+  }, []);
 
   /**
    * 把设置打开到"Widgets"那一页 —— 首次引导里"加一个源"的那颗按钮。

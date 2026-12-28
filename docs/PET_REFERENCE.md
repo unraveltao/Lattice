@@ -1,11 +1,13 @@
 # 参考项目：桌宠的美术与骨骼
 
+> **Xinglong Runtime 实现状态（2026-11-09）：** Pet 源码现已具备可选且经过校验的角色动画数据格式、纯关键帧与层级求值器，以及 Canvas2D 姿态矩阵绘制路径。循环轨道在首尾关键帧未覆盖完整周期时会跨周期插值。未声明 `model.animation` 的现有皮肤仍保持静态。本 Worktree 尚无 Xinglong 生产分层素材或已核验 Pivot，因此本次实现不启用或宣称通过星珑动画播放、Zero Pose、Tail Sway 和原生窗口点击区域验证。
+
 `lattice.pet` 的素材不是我们画的。这一页记三件事：**素材从哪来、许可到哪儿、骨骼怎么在棂里跑起来**。
 先读结论：
 
-- 素材与骨骼来自 **Coopanion**（`github.com/Pal-AI-Lab/Coopanion`，本机克隆在 `D:\GitDev\Coopanion`）。
+[Local development path omitted from public archive.]
 - 更早还有一份 **DaFeiYu-ZhuoChong-Alpha**（`github.com/kiven72/DaFeiYu-ZhuoChong-Alpha`，
-  `D:\GitDev\DaFeiYu-ZhuoChong-Alpha`）—— 同一套美术的 Electron 快照，代码更短、更易读，**已被取代**，
+[Local development path omitted from public archive.]
   只当参考留着。
 - **鲸鱼贴图不在任何一个开源许可里**（见 §4）。它们曾经被提交进仓库（`git ls-files
   public/widgets/lattice.pet | grep -c png` 数出来是 **84 张**，`dist/` 里也有），

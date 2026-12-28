@@ -27,6 +27,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { readAgentStatus, setAgentEnabled, type AgentStatus } from "./agent";
 import { isStaleTarget, readAutostart, writeAutostart, type AutostartState } from "./autostart";
 import { Glyph, ICON, ThemeGlyph } from "./icons";
@@ -61,6 +62,7 @@ export type SettingsSection =
   | "appearance"
   | "language"
   | "desktop"
+  | "pet"
   | "widgets"
   | "dictation"
   | "assistant"
@@ -77,6 +79,7 @@ const SECTIONS: Array<{ id: Section; label: string; icon: string }> = [
   { id: "appearance", label: "Appearance", icon: ICON.appearance },
   { id: "language", label: "Language", icon: ICON.language },
   { id: "desktop", label: "Desktop", icon: ICON.monitor },
+  { id: "pet", label: "Pet", icon: ICON.companion },
   { id: "widgets", label: "Widgets", icon: ICON.store },
   { id: "dictation", label: "Dictation", icon: ICON.mic },
   { id: "assistant", label: "Assistant", icon: ICON.agent },
@@ -151,6 +154,15 @@ interface SettingsMenuProps {
    * 收到同一个值什么都不会发生 —— 只在 nonce 变了的时候开。
    */
   openAt?: { section: SettingsSection; nonce: number } | null;
+}
+
+interface PetStatus {
+  skinId: string | null;
+  installed: boolean;
+  loaded: boolean;
+  visible: boolean;
+  hidden: boolean;
+  error: string | null;
 }
 
 export function SettingsMenu({
@@ -235,6 +247,10 @@ export function SettingsMenu({
   const [dictationError, setDictationError] = useState<string | null>(null);
   const [hotkeyDraft, setHotkeyDraft] = useState("");
 
+  const [petStatus, setPetStatus] = useState<PetStatus | null>(null);
+  const [petBusy, setPetBusy] = useState(false);
+  const [petError, setPetError] = useState<string | null>(null);
+
   /** 平台更新状态：一次性的，不进 store */
   const [update, setUpdate] = useState<UpdateState>({ status: "idle" });
   const [version, setVersion] = useState("");
@@ -249,6 +265,65 @@ export function SettingsMenu({
     setCatalogueOpen(false);
     setOpen(true);
   }, []);
+
+  const refreshPetStatus = useCallback(async () => {
+    if (!isTauri()) return;
+    try {
+      const status = await invoke<PetStatus>("pet_status");
+      setPetStatus(status);
+      setPetError(null);
+    } catch (error) {
+      setPetError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open && section === "pet") void refreshPetStatus();
+  }, [open, section, refreshPetStatus]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen("lattice:pet-status", () => {
+      if (open && section === "pet") void refreshPetStatus();
+    }).then((stop) => {
+      if (active) unlisten = stop;
+      else stop();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [open, section, refreshPetStatus]);
+
+  const showXinglong = useCallback(async () => {
+    setPetBusy(true);
+    setPetError(null);
+    try {
+      await invoke("pet_choose", { skinId: "xinglong" });
+      await invoke("pet_set_hidden", { hidden: false });
+      await refreshPetStatus();
+    } catch (error) {
+      setPetError(error instanceof Error ? error.message : String(error));
+      await refreshPetStatus();
+    } finally {
+      setPetBusy(false);
+    }
+  }, [refreshPetStatus]);
+
+  const hidePet = useCallback(async () => {
+    setPetBusy(true);
+    setPetError(null);
+    try {
+      await invoke("pet_set_hidden", { hidden: true });
+      await refreshPetStatus();
+    } catch (error) {
+      setPetError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPetBusy(false);
+    }
+  }, [refreshPetStatus]);
 
   /**
    * 外面要求"打开设置并停在这一页"（首次引导那颗 `Add a source`）。
@@ -881,6 +956,72 @@ export function SettingsMenu({
                           </label>
                         </div>
                       ) : null}
+                    </div>
+                  )}
+
+                  {section === "pet" && (
+                    <div className="lattice-settings-list">
+                      <div className="lattice-menu-row is-static">
+                        <Glyph d={ICON.companion} />
+                        <span className="lattice-menu-label">Xinglong</span>
+                        <span className="lattice-menu-note">{t("Default companion")}</span>
+                      </div>
+
+                      <div className="lattice-menu-row is-static">
+                        <span className="lattice-menu-label">{t("Resource status")}</span>
+                        <span className="lattice-menu-note">
+                          {petStatus?.installed ? t("Installed") : t("Not installed")}
+                        </span>
+                      </div>
+                      <div className="lattice-menu-row is-static">
+                        <span className="lattice-menu-label">{t("Runtime status")}</span>
+                        <span className="lattice-menu-note">
+                          {petStatus?.error ? t("Error") : petStatus?.loaded ? t("Loaded") : t("Not loaded")}
+                        </span>
+                      </div>
+                      <div className="lattice-menu-row is-static">
+                        <span className="lattice-menu-label">{t("Window status")}</span>
+                        <span className="lattice-menu-note">
+                          {petStatus?.visible ? t("Visible") : t("Hidden")}
+                        </span>
+                      </div>
+
+                      {(petError || petStatus?.error) && (
+                        <p className="lattice-modal-error" role="status">
+                          {petError ?? petStatus?.error}
+                        </p>
+                      )}
+                      {!petStatus?.installed && !petStatus?.error && (
+                        <p className="lattice-settings-hint">{t("Xinglong resources were not found.")}</p>
+                      )}
+
+                      <div className="lattice-pet-actions">
+                        <button
+                          type="button"
+                          className="lattice-btn is-primary"
+                          disabled={!isTauri() || petBusy || !petStatus?.installed}
+                          onClick={() => void showXinglong()}
+                        >
+                          {t("Show Pet")}
+                        </button>
+                        <button
+                          type="button"
+                          className="lattice-btn"
+                          disabled={!isTauri() || petBusy || !petStatus?.visible}
+                          onClick={() => void hidePet()}
+                        >
+                          {t("Hide Pet")}
+                        </button>
+                        <button
+                          type="button"
+                          className="lattice-btn"
+                          disabled={!isTauri() || petBusy}
+                          onClick={() => void refreshPetStatus()}
+                        >
+                          {t("Refresh status")}
+                        </button>
+                      </div>
+                      {!isTauri() && <p className="lattice-settings-hint">{t("Pet controls require the desktop app.")}</p>}
                     </div>
                   )}
 

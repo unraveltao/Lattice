@@ -18,15 +18,15 @@
 //!
 //! # 这一片做到哪
 //!
-//! 皮肤发现 / 校验 / 状态文件 / 命令面。**窗口和资源协议不在这个文件里** ——
-//! 它们要一起落地才有意义（窗口要 `lattice-pet://` 才加载得到贴图），所以单独一片。
-//! 在那之前 `pet_boot` 已经把窗口需要的东西全给出来了，接线只是搬过去。
+//! 皮肤发现 / 校验 / 状态文件 / 命令面 / 独立原生窗口。窗口只在用户明确显示时创建；
+//! Pet WebView 通过受限的本地资源协议读取皮肤数据和贴图。
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::desktop::{self, WindowLayer, WindowShape};
 use crate::pet_policy::{self, Problem, RawSize, RawSkin, Skin};
@@ -39,6 +39,20 @@ const STATE_FILE: &str = "pet-state.json";
 const SKINS_DIR: &str = "pets";
 
 const STATE_VERSION: u32 = 1;
+const STATUS_EVENT: &str = "lattice:pet-status";
+
+fn notify_status(app: &AppHandle) {
+    let _ = app.emit(STATUS_EVENT, ());
+}
+
+fn reset_runtime(runtime: &RuntimeState) {
+    if let Ok(mut loaded) = runtime.loaded_skin_id.lock() {
+        *loaded = None;
+    }
+    if let Ok(mut error) = runtime.error.lock() {
+        *error = None;
+    }
+}
 
 // ---------------------------------------------------------------------------
 // pet.json 的线上形状
@@ -164,6 +178,23 @@ pub struct PetBoot {
     pub skin: SkinView,
 }
 
+#[derive(Default)]
+pub struct RuntimeState {
+    loaded_skin_id: Mutex<Option<String>>,
+    error: Mutex<Option<String>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PetStatus {
+    pub skin_id: Option<String>,
+    pub installed: bool,
+    pub loaded: bool,
+    pub visible: bool,
+    pub hidden: bool,
+    pub error: Option<String>,
+}
+
 /// 校验过的皮肤 + 它声明的那些东西，前端不用再解一遍 `pet.json`。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -234,19 +265,12 @@ fn state_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join(STATE_FILE))
 }
 
-/// 当前屏的工作区（逻辑像素）。和 `assistant_window.rs` 同一个取法：
-/// 有窗口就问窗口所在那块屏，没有就问主屏。
-fn work_area(app: &AppHandle) -> (i32, i32, i32, i32) {
-    let monitor = app
-        .get_webview_window(LABEL)
-        .and_then(|window| window.current_monitor().ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten());
-    let Some(monitor) = monitor else {
-        return (0, 0, 1280, 800);
-    };
+/// 屏幕工作区由 Tauri 提供物理坐标；持久化位置用逻辑像素，按所在显示器 DPI 转换。
+fn monitor_work_area(monitor: &tauri::Monitor) -> (i32, i32, i32, i32) {
     let scale = monitor.scale_factor();
-    let origin = monitor.position().to_logical::<f64>(scale);
-    let size = monitor.size().to_logical::<f64>(scale);
+    let area = monitor.work_area();
+    let origin = area.position.to_logical::<f64>(scale);
+    let size = area.size.to_logical::<f64>(scale);
     (
         origin.x.round() as i32,
         origin.y.round() as i32,
@@ -255,16 +279,37 @@ fn work_area(app: &AppHandle) -> (i32, i32, i32, i32) {
     )
 }
 
+fn work_area_for(app: &AppHandle, x: i32, y: i32) -> (i32, i32, i32, i32) {
+    let monitors = app.available_monitors().unwrap_or_default();
+    let matched = monitors.iter().find(|monitor| {
+        let (left, top, width, height) = monitor_work_area(monitor);
+        x >= left && y >= top && x < left.saturating_add(width) && y < top.saturating_add(height)
+    });
+    let monitor = matched.cloned().or_else(|| app.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        return (0, 0, 1280, 800);
+    };
+    monitor_work_area(&monitor)
+}
+
+fn primary_work_area(app: &AppHandle) -> (i32, i32, i32, i32) {
+    app.primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor_work_area(&monitor))
+        .unwrap_or((0, 0, 1280, 800))
+}
+
 /// 窗口标签。和 assistant 的 `LABEL` 一样是固定的 —— 桌宠只有一只。
 pub const LABEL: &str = "pet";
 
 fn fresh_state(app: &AppHandle) -> PetState {
-    let size = RawSize::DEFAULT;
-    let (x, y) = pet_policy::default_position(size, work_area(app));
+    let size = RawSize { w: 238, h: 260, min_w: 120, min_h: 120 };
+    let (x, y) = pet_policy::default_position(size, primary_work_area(app));
     PetState {
         version: STATE_VERSION,
         skin_id: None,
-        hidden: false,
+        hidden: true,
         rect: Rect {
             x,
             y,
@@ -295,7 +340,8 @@ fn normalize_state(app: &AppHandle, state: &mut PetState) {
     let clamped = pet_policy::clamp_size(Some(size));
     state.rect.w = clamped.w;
     state.rect.h = clamped.h;
-    let (x, y) = pet_policy::clamp_position(state.rect.x, state.rect.y, clamped, work_area(app));
+    let area = work_area_for(app, state.rect.x, state.rect.y);
+    let (x, y) = pet_policy::clamp_position(state.rect.x, state.rect.y, clamped, area);
     state.rect.x = x;
     state.rect.y = y;
 }
@@ -451,7 +497,7 @@ fn load_skin(dir: &std::path::Path, dir_name: &str) -> (SkinSummary, Option<Skin
     }
 }
 
-/// 找一份能用的皮肤：优先选中的那只，否则第一只可用的。
+/// 只解析显式选择的皮肤；不能因为某个目录排序靠前就替用户换角色。
 fn pick(app: &AppHandle, wanted: Option<&str>) -> Option<(SkinSummary, Skin)> {
     let all = discover(app);
     let usable: Vec<(SkinSummary, Skin)> = all
@@ -459,12 +505,16 @@ fn pick(app: &AppHandle, wanted: Option<&str>) -> Option<(SkinSummary, Skin)> {
         .filter_map(|(summary, skin)| skin.map(|skin| (summary, skin)))
         .collect();
 
-    if let Some(id) = wanted {
-        if let Some(hit) = usable.iter().find(|(summary, _)| summary.id == id) {
-            return Some(hit.clone());
-        }
+    let id = wanted?;
+    usable.into_iter().find(|(summary, _)| summary.id == id)
+}
+
+fn require_window(window: &WebviewWindow, expected: &str) -> Result<(), String> {
+    if window.label() == expected {
+        Ok(())
+    } else {
+        Err(format!("command is only available to the {expected} window"))
     }
-    usable.into_iter().next()
 }
 
 // ---------------------------------------------------------------------------
@@ -473,25 +523,89 @@ fn pick(app: &AppHandle, wanted: Option<&str>) -> Option<(SkinSummary, Skin)> {
 
 /// 设置页那一排形象。**读不了的也在里面**，带 `problem`。
 #[tauri::command]
-pub fn pet_skins(app: AppHandle) -> Result<Vec<SkinSummary>, String> {
+pub fn pet_skins(app: AppHandle, window: WebviewWindow) -> Result<Vec<SkinSummary>, String> {
+    require_window(&window, "main")?;
     Ok(discover(&app).into_iter().map(|(summary, _)| summary).collect())
 }
 
 #[tauri::command]
-pub fn pet_state(app: AppHandle) -> PetState {
-    load_state(&app)
+pub fn pet_state(app: AppHandle, window: WebviewWindow) -> Result<PetState, String> {
+    require_window(&window, "main")?;
+    let mut state = load_state(&app);
+    state.hidden = !app
+        .get_webview_window(LABEL)
+        .is_some_and(|pet| pet.is_visible().unwrap_or(false));
+    Ok(state)
+}
+
+#[tauri::command]
+pub fn pet_status(
+    app: AppHandle,
+    window: WebviewWindow,
+    runtime: State<'_, RuntimeState>,
+) -> Result<PetStatus, String> {
+    require_window(&window, "main")?;
+    let state = load_state(&app);
+    let selected = discover(&app)
+        .into_iter()
+        .find(|(summary, _)| summary.id == "xinglong");
+    let visible = app
+        .get_webview_window(LABEL)
+        .is_some_and(|pet| pet.is_visible().unwrap_or(false));
+    let loaded_id = runtime.loaded_skin_id.lock().ok().and_then(|value| value.clone());
+    let runtime_error = runtime.error.lock().ok().and_then(|value| value.clone());
+    let (installed, problem) = match selected {
+        Some((summary, skin)) => (skin.is_some(), summary.problem.map(|item| item.detail)),
+        None => (false, None),
+    };
+    Ok(PetStatus {
+        skin_id: state.skin_id.clone(),
+        installed,
+        loaded: visible && state.skin_id.as_deref() == Some("xinglong") && loaded_id.as_deref() == Some("xinglong"),
+        visible,
+        hidden: !visible,
+        error: runtime_error.or(problem),
+    })
+}
+
+#[tauri::command]
+pub fn pet_runtime_report(
+    app: AppHandle,
+    window: WebviewWindow,
+    runtime: State<'_, RuntimeState>,
+    skin_id: String,
+    error: Option<String>,
+) -> Result<(), String> {
+    require_window(&window, LABEL)?;
+    if let Ok(mut loaded) = runtime.loaded_skin_id.lock() {
+        *loaded = if error.is_none() { Some(skin_id) } else { None };
+    }
+    if let Ok(mut current_error) = runtime.error.lock() {
+        *current_error = error;
+    }
+    notify_status(&app);
+    Ok(())
 }
 
 /// 选一只。选的那只如果读不了，**不改状态** —— 让设置页显示原因，
 /// 而不是把用户的选择悄悄换成一个能用的。
 #[tauri::command]
-pub fn pet_choose(app: AppHandle, skin_id: String) -> Result<PetState, String> {
+pub fn pet_choose(
+    app: AppHandle,
+    window: WebviewWindow,
+    runtime: State<'_, RuntimeState>,
+    skin_id: String,
+) -> Result<PetState, String> {
+    require_window(&window, "main")?;
     let Some((summary, _)) = pick(&app, Some(&skin_id)) else {
         return Err(format!("no usable skin with id \"{skin_id}\""));
     };
     if summary.id != skin_id {
         return Err(format!("skin \"{skin_id}\" is not usable"));
     }
+    let was_visible = app
+        .get_webview_window(LABEL)
+        .is_some_and(|pet| pet.is_visible().unwrap_or(false));
     let mut state = load_state(&app);
     state.skin_id = Some(summary.id);
     normalize_state(&app, &mut state);
@@ -502,26 +616,50 @@ pub fn pet_choose(app: AppHandle, skin_id: String) -> Result<PetState, String> {
     // 要比销毁重建省，但省下来的是 200 毫秒，换来的是两条不同的加载路径
     // —— 一条"开机第一次"、一条"换皮肤"，后者只有在用户换皮肤时才会跑到。
     destroy(&app);
-    create(&app)?;
-    avoid_assistant(&app);
+    reset_runtime(&runtime);
+    if was_visible {
+        create(&app)?;
+    }
+    notify_status(&app);
     Ok(state)
 }
 
 /// 藏起来 / 放出来。托盘菜单和设置页共用这一条。
 #[tauri::command]
-pub fn pet_set_hidden(app: AppHandle, hidden: bool) -> Result<PetState, String> {
+pub fn pet_set_hidden(
+    app: AppHandle,
+    window: WebviewWindow,
+    hidden: bool,
+) -> Result<PetState, String> {
+    require_window(&window, "main")?;
     let mut state = load_state(&app);
+    set_visible(&app, !hidden)?;
     state.hidden = hidden;
     save_state(&app, &state)?;
-    set_visible(&app, !hidden)?;
+    notify_status(&app);
     Ok(state)
 }
 
-/// 拖动结束后写回位置。窗口那边在 `Moved` 上攒着调，不每帧写盘。
+/// 原生窗口拖动结束后写回逻辑坐标；只在一次手势结束时写盘。
 #[tauri::command]
-pub fn pet_save_rect(app: AppHandle, x: i32, y: i32, w: u32, h: u32) -> Result<PetState, String> {
+pub fn pet_save_rect(app: AppHandle, window: WebviewWindow) -> Result<PetState, String> {
+    require_window(&window, LABEL)?;
+    let scale = window.scale_factor().map_err(|error| error.to_string())?;
+    let position = window
+        .outer_position()
+        .map_err(|error| error.to_string())?
+        .to_logical::<i32>(scale);
+    let size = window
+        .outer_size()
+        .map_err(|error| error.to_string())?
+        .to_logical::<u32>(scale);
     let mut state = load_state(&app);
-    state.rect = Rect { x, y, w, h };
+    state.rect = Rect {
+        x: position.x,
+        y: position.y,
+        w: size.width,
+        h: size.height,
+    };
     normalize_state(&app, &mut state);
     save_state(&app, &state)?;
     Ok(state)
@@ -532,7 +670,8 @@ pub fn pet_save_rect(app: AppHandle, x: i32, y: i32, w: u32, h: u32) -> Result<P
 /// 一次问全，不让窗口自己再拼三四个命令 —— 窗口是平台自己的，没有理由让它
 /// 走一遍"先拿列表再拿状态再拿描述符"的舞。
 #[tauri::command]
-pub fn pet_boot(app: AppHandle) -> Result<Option<PetBoot>, String> {
+pub fn pet_boot(app: AppHandle, window: WebviewWindow) -> Result<Option<PetBoot>, String> {
+    require_window(&window, LABEL)?;
     let state = load_state(&app);
     let Some((_, skin)) = pick(&app, state.skin_id.as_deref()) else {
         return Ok(None);
@@ -553,7 +692,8 @@ pub fn pet_boot(app: AppHandle) -> Result<Option<PetBoot>, String> {
 /// 这一条。**映射在数据里、实现在代码里**：换一只形象改它的 `pet.json` 就够了，
 /// 不用碰这一行。
 #[tauri::command]
-pub fn pet_act(app: AppHandle, action: String) -> Result<(), String> {
+pub fn pet_act(app: AppHandle, window: WebviewWindow, action: String) -> Result<(), String> {
+    require_window(&window, LABEL)?;
     match action.as_str() {
         "open-assistant" => {
             crate::assistant_window::toggle(&app)?;
@@ -591,15 +731,14 @@ fn hwnd_of(window: &tauri::WebviewWindow) -> Option<isize> {
 /// - `focused(false)` + `apply_to(.., interactive: false, ..)`：那一位给窗口挂上
 ///   `WS_EX_NOACTIVATE`，点她不抢焦点 —— 一只宠物把光标从你的编辑器里抢走是不能接受的。
 fn create(app: &AppHandle) -> Result<(), String> {
-    if app.get_webview_window(LABEL).is_some() {
-        return Ok(());
+    if let Some(window) = app.get_webview_window(LABEL) {
+        return window
+            .show()
+            .map_err(|error| format!("could not show the companion window: {error}"));
     }
     let state = load_state(app);
-    if state.hidden {
-        return Ok(());
-    }
     if pick(app, state.skin_id.as_deref()).is_none() {
-        return Ok(());
+        return Err("Choose an installed pet skin before showing the companion.".to_string());
     }
 
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("pet.html".into()))
@@ -619,16 +758,18 @@ fn create(app: &AppHandle) -> Result<(), String> {
         .build()
         .map_err(|error| format!("could not create the companion window: {error}"))?;
 
-    // **先显示再落层级**：`ShowWindow` 会把窗口提到最前，顺序反过来刚压到顶层的
-    // 窗口又被顶下去（`runner.rs:642` 同一个理由）。
-    let _ = window.show();
-
-    desktop::apply_to(&window, WindowLayer::Top, false, false, WindowShape::Region)?;
+    if let Err(error) = desktop::apply_to(&window, WindowLayer::Top, false, false, WindowShape::Region) {
+        let _ = window.destroy();
+        return Err(error);
+    }
 
     // 空区域 = 渲染器上报轮廓之前她"不存在"。窗口本身是透明的，但不裁的话
     // 整块 420×340 会吃掉点击 —— 用户会以为应用卡了。
     if let Some(hwnd) = hwnd_of(&window) {
-        desktop::set_region(hwnd, &[])?;
+        if let Err(error) = desktop::set_region(hwnd, &[]) {
+            let _ = window.destroy();
+            return Err(error);
+        }
     }
 
     // 区域是在 `apply_to` 之后才贴上的，那一步会动非客户区；收尾再确认一次置顶。
@@ -638,6 +779,27 @@ fn create(app: &AppHandle) -> Result<(), String> {
     // 这一扇窗只该显示本地内容。挂上出网闸门当保险：哪天有人往 pet.html 里塞一个
     // 远程 `<img>`，它不会悄悄变成一条出网通道。
     crate::egress::guard(app, &window);
+
+    let app_handle = app.clone();
+    let pet_window = window.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let mut state = load_state(&app_handle);
+            state.hidden = true;
+            if let Err(error) = save_state(&app_handle, &state) {
+                eprintln!("[lattice] could not persist companion visibility: {error}");
+            }
+            let _ = pet_window.hide();
+            notify_status(&app_handle);
+        }
+    });
+
+    // 先应用置顶和无边框属性，再显示，避免初始显示时窗口层级闪动。
+    if let Err(error) = window.show() {
+        let _ = window.destroy();
+        return Err(error.to_string());
+    }
 
     Ok(())
 }
@@ -651,17 +813,15 @@ fn destroy(app: &AppHandle) {
 /// 藏起来 / 放出来。`hidden` 是唯一那个开关，托盘和设置页都走它。
 pub fn set_visible(app: &AppHandle, visible: bool) -> Result<(), String> {
     if visible {
-        create(app)
-    } else {
-        destroy(app);
+        create(app)?;
+        notify_status(app);
         Ok(())
-    }
-}
-
-/// 启动时建一次。失败不 panic：一只宠物建不出来不该让整个应用起不来。
-pub fn boot(app: &AppHandle) {
-    if let Err(error) = create(app) {
-        eprintln!("[lattice] failed to create the companion window: {error}");
+    } else {
+        if let Some(window) = app.get_webview_window(LABEL) {
+            window.hide().map_err(|error| error.to_string())?;
+        }
+        notify_status(app);
+        Ok(())
     }
 }
 
@@ -669,8 +829,10 @@ pub fn boot(app: &AppHandle) {
 #[tauri::command]
 pub fn pet_set_region(
     app: AppHandle,
+    window: WebviewWindow,
     parts: Vec<crate::desktop::RegionPart>,
 ) -> Result<(), String> {
+    require_window(&window, LABEL)?;
     let Some(window) = app.get_webview_window(LABEL) else {
         return Ok(());
     };
@@ -679,48 +841,6 @@ pub fn pet_set_region(
     };
     desktop::set_region(hwnd, &parts)
 }
-
-/// 小窗出现 / 消失 / 被挪动时，宠物让开或者回去（LAT-0041 §4.5）。
-///
-/// **层级改不了就改位置**：她必须出生即 Top，而小窗是故意不置顶的普通窗口，
-/// 所以她会压在聊天框上。这条函数把她的窗口挪到不重叠的地方；小窗藏起来之后
-/// 再挪回 `pet-state.json` 里那个位置。
-///
-/// **挪动不写盘**：让位是临时的，用户选的位置才是权威。写进去的话，
-/// 聊天窗开一次、关一次，她的"家"就被改成了被挤到角落的那个坐标。
-pub fn avoid_assistant(app: &AppHandle) {
-    let Some(pet) = app.get_webview_window(LABEL) else {
-        return;
-    };
-    let state = load_state(app);
-    let home = (state.rect.x, state.rect.y);
-
-    let target = match app.get_webview_window(crate::assistant_window::LABEL) {
-        Some(assistant) if assistant.is_visible().unwrap_or(false) => {
-            let scale = pet.scale_factor().unwrap_or(1.0);
-            match (assistant.outer_position(), assistant.outer_size()) {
-                (Ok(position), Ok(size)) => {
-                    let window = position.to_logical::<i32>(scale);
-                    let extent = size.to_logical::<i32>(scale);
-                    pet_policy::avoid(
-                        (home.0, home.1, state.rect.w as i32, state.rect.h as i32),
-                        (window.x, window.y, extent.width, extent.height),
-                        work_area(app),
-                    )
-                }
-                // 问不到小窗的矩形（它刚销毁、或 DPI 正在变）：保持原样，
-                // 别拿一个猜出来的值把她甩到屏幕另一头
-                _ => home,
-            }
-        }
-        _ => home,
-    };
-
-    if target != home {
-        let _ = pet.set_position(tauri::LogicalPosition::new(target.0, target.1));
-    }
-}
-
 
 #[cfg(test)]
 mod tests {

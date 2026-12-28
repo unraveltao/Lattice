@@ -141,6 +141,7 @@ pub fn run() {
                 .build(),
         )
         .manage(runner::Runner::default())
+        .manage(pet::RuntimeState::default())
         // agent 端点：默认关，开关在设置菜单里。它要转发请求给主窗口，
         // 所以状态得先 manage 好（见 agent.rs 的模块注释）
         .manage(agent::Agent::default())
@@ -182,9 +183,7 @@ pub fn run() {
             // （`capability_probe(true)`）。放后台线程 —— 它要枚举音频设备，
             // 十几毫秒，够让主窗口晚一帧出来
             capability_probe::boot(app.handle().clone());
-            // 桌宠：有可用皮肤且没被藏起来就建窗（LAT-0041）。**没有皮肤就什么都不做**
-            // —— 一个空窗口不是"在加载"，是一块吃点击的透明区域。
-            pet::boot(app.handle());
+            // 桌宠默认关闭；只有用户在管理页明确显示时才建独立窗口。
             Ok(())
         })
         // 用户组件不在前端资源里，得靠自定义协议把 %APPDATA% 下的文件发给 iframe
@@ -290,6 +289,8 @@ pub fn run() {
             presence::presence_get,
             pet::pet_skins,
             pet::pet_state,
+            pet::pet_status,
+            pet::pet_runtime_report,
             pet::pet_choose,
             pet::pet_set_hidden,
             pet::pet_save_rect,
@@ -351,7 +352,7 @@ fn guard_main_close(app: &tauri::AppHandle) {
     let window = main.clone();
     main.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            if has_widget_windows(&handle) {
+            if has_background_windows(&handle) {
                 api.prevent_close();
                 let _ = window.hide();
                 // hide() 不动尺寸、不触发 Resized：画布上的组件得靠这一句才知道
@@ -364,10 +365,15 @@ fn guard_main_close(app: &tauri::AppHandle) {
     });
 }
 
-fn has_widget_windows(app: &tauri::AppHandle) -> bool {
-    app.webview_windows()
+fn has_background_windows(app: &tauri::AppHandle) -> bool {
+    let has_widgets = app
+        .webview_windows()
         .keys()
-        .any(|label| label.starts_with(runner::LABEL_PREFIX))
+        .any(|label| label.starts_with(runner::LABEL_PREFIX));
+    let has_visible_pet = app
+        .get_webview_window(pet::LABEL)
+        .is_some_and(|window| window.is_visible().unwrap_or(false));
+    has_widgets || has_visible_pet
 }
 
 /// 真的退出：连同桌面上的组件一起收掉

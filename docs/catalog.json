@@ -6,6 +6,12 @@
     { "path": "docs/PITFALLS.md", "layers": ["past"] },
     { "path": "docs/reference/history.md", "layers": ["past"] },
     { "path": "docs/reference/review-2026-11-02.md", "layers": ["past"] },
+    { "path": "docs/reference/xinglong-runtime-review.md", "layers": ["past"] },
+    { "path": "docs/reference/xinglong-source-discovery.md", "layers": ["past"] },
+    { "path": "docs/reference/xinglong-static-display-qa.md", "layers": ["past"] },
+    { "path": "docs/reference/xinglong-animation-implementation.md", "layers": ["past"] },
+    { "path": "docs/reference/xinglong-end-to-end-delivery-report.md", "layers": ["past"] },
+    { "path": "docs/reference/xinglong-desktop-pet-end-to-end-report.md", "layers": ["past"] },
     { "path": "docs/release/RELEASE-READINESS.md", "layers": ["past"] },
     { "path": "CHANGELOG.md", "layers": ["past"] },
 

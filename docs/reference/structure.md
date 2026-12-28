@@ -25,7 +25,7 @@ src/
     ReportDialog.tsx      举报与评分对话框（没有服务端，落成一份 JSON 文件）
     InspectorPanel.tsx    属性面板：三段折叠（层级与尺寸 / 外观 / 权限与选项）；**没有移除按钮** —— 那件事在卡片右键菜单里（`WidgetMenu`），这页只留一行指路的小字
     WidgetMenu.tsx        卡片的右键菜单（portal 到 body）：组件名一行 + 层级切换（标签跟着当前层级翻）+ 复制一份（`duplicatePlacement`：几何 / 层级 / 配置跟着原件，挪 16px，选中新的）+ 移除（红的那一行沉底）；iframe 里面的右键**不接管**（组件自己的退出口）
-    SettingsMenu.tsx      设置面板：左导航七区（Account / Appearance / Language / Desktop / Widgets / Assistant / About）+ 焦点陷阱（Ctrl+, 唤出）
+    SettingsMenu.tsx      设置面板：左导航分区（含 Pet 管理、Xinglong 资源与原生窗口状态）+ 焦点陷阱（Ctrl+, 唤出）
     ProfilePanel.tsx      档案页：资料编辑 + 使用热力图（53 周）+ 清除记录 / Sign out（危险区沉底）
     Avatar.tsx            共用的首字母头像（顶栏齿轮、设置身份块、档案页）
     icons.tsx             16px 图标集（Glyph / ICON / ThemeGlyph / PanelGlyph / WidgetIconMark），顶栏、菜单、面板共用
@@ -53,6 +53,9 @@ src/
     schedule.ts           心跳时间轴：可见性取"与"、不可见停摆、回来补一拍
     screen-fit.ts         纯几何：锚点选屏、夹紧（入参一律物理像素，`tests/screen-fit.html` 钉着）
     close-guard.ts        ✕ 该不该认这一下：指针序列 + 命中测试（纯函数，`tests/close-guard.html` 钉着）
+    pet/animation.ts      角色自有 Rig 与动画数据验证、关键帧插值、层级矩阵求值（纯函数，`tests/pet-animation.html` 钉着）；不含播放时钟，缺少动画描述符的皮肤保持静态
+    pet/model.ts          桌宠模型坐标、部件、姿态到表情映射、布局与点击轮廓几何
+    pet/rig.ts            Canvas2D 贴图加载、静止/可选矩阵姿态绘制与点击轮廓采样
     assistant.ts          assistant 的纯逻辑：8 个工具的函数表 + JSON Schema、工具表裁剪（`toolsFor`）与合表（`allTools` = 桌面动作 + 手 + MCP + **组件声明的工具**，四路都从这一个口进）、**三档审批的唯一判据 `approvalFor(name, mode, ctx)`**（`allow` / `ask` / `deny`，`ctx` 带 `everything` / `path` / `workspace`；`readonly` 排最前、平台自身配置在任何档任何模式下都要问，只读档连桌面表一起剪空）、system prompt（含手那一段、组件工具那一段与只读档的开口）、人设片段、历史裁剪（条数 + 字符数两道上限）、线上形状（`parseAskMessages` / `normalizeAskMessages`）、OpenAI 消息形状、快照压缩、商店里还没装的组件那一段（`CatalogueHint` / `aboutLine`，最多 8 条）（`tests/assistant.html` 188 条）
     skills.ts             assistant 的技能包（0005）的纯逻辑：`charCount`（按码点）、`normalizeTools` / `missingGroups`（"这个技能要用 Files，而它关着"）、`checkBudget`（4 份 / 4 000 / 8 000，返回原因与数字，话由界面说）、`promptsOf`（只挑启用了且没坏的）、`skillsPrompt`（"先照它，再照你自己的习惯" + 每份一节）（`tests/skills.html` 55 条）
     hands.ts              assistant 的手的纯逻辑（0004）：六个能力组、11 个工具的 JSON Schema、**两个模式的判据 `effectiveHands` / `modeIgnoresSwitches`**（0009：内部照存的开关、完全访问一律算开、不写盘）与 `grantAllHands`（**只写那六个开关**，由「Enable Full access」那道确认调用：先拨开六组、再写模式，所以你按完看到的六个勾就是它拿到的权力）、`HAND_READY`（拨得动 ≠ 接好了）、`handGroup` / `needsApproval` / `handsTools` / `handsPrompt` / 确认条那一行、MCP 发现结果合表（`mcpToolSpecs`）与命令行切词、一轮的预算（`tests/hands.html` 130 条）
@@ -142,7 +145,7 @@ src-tauri/src/
   presence.rs             姿态的运行时：一份状态 + 两条命令（`presence_report` / `presence_get`）+ 一个广播事件（`lattice:presence`）。**瞬时姿态靠一次一次性线程回落，没有常驻 ticker** —— 一件事有"发生了"这个时刻，就不该用"每隔一会儿看一眼"来实现
   presence_policy.rs      上面那道的纯逻辑：同值重复报告不重置计时、`done`/`error` 4 秒回落、**睡着不是锁**（真正"别让我看见它"的开关是隐藏）、时钟回拨不算过期（15 条 rustc --test，**不引 crate**）
   pet_policy.rs           桌宠皮肤的判据（LAT-0041）：六个姿态 / 六个动作 / 一个格式版本；路径不许跑出皮肤目录；**不认识的渲染器拒绝、不认识的字段和动作忽略** —— 那两条不对称是"换素材"能成立的唯一原因；另有位置夹取与让位（`avoid`）的纯几何（52 条 rustc --test，**不引 crate**）
-  pet.rs                  桌宠（**平台窗口，不是组件**）：建窗（透明 + 出生即 Top + `WS_EX_NOACTIVATE` + 区域）、扫 `pets/<id>/pet.json`、`pet-state.json`、八条命令（`pet_skins` / `pet_state` / `pet_choose` / `pet_set_hidden` / `pet_save_rect` / `pet_boot` / `pet_act` / `pet_set_region`）。**不走 placement、不查桥权限、不进 `sync_widget_windows`** —— 和 `runner.rs` 那条管线一点关系都没有。`avoid_assistant` 由 `assistant_window` 的 toggle / hide 调，让开而不是改层级。`pet_act` 是**白名单**：动作名来自皮肤数据，皮肤是用户从外面放进去的
+  pet.rs                  桌宠（**平台窗口，不是组件**）：用户显式显示时创建透明置顶区域窗，默认不随应用启动弹出；读取 `pets/<id>/pet.json`、保存 `pet-state.json`、按窗口来源限制管理与渲染命令；报告安装 / 加载 / 可见状态（10 条命令）。位置按显示器工作区和 DPI 归一化，关闭窗口只隐藏；**不走 placement、不查桥权限、不进 `sync_widget_windows`**。`pet_act` 是**白名单**：动作名来自皮肤数据
   agent.rs                Agent 端点：只绑 127.0.0.1 的 HTTP、令牌、审计、转发给主窗口（默认关）；小窗要的 `assistant_snapshot` / `assistant_act` / `assistant_widget_tools` / `assistant_widget_call` 也复用这条转发（后两条是数据平面，见 0013）
   agent_policy.rs         上面那道的纯逻辑：HTTP 三态解析、Bearer 常量时间比对、动作白名单、`say` 的单行化与超长拒绝（26 条 rustc --test）
   llm.rs                  内置 assistant 的模型面：`assistant.json`（v4：`{version, mode, skills: {enabled}, activeId, hands, approvalMode, workspace, profiles[]}`）读写与 v1 就地升级、环境变量覆盖、十六个命令（llm_profiles / llm_profile_save / llm_profile_remove / llm_profile_activate / llm_set_key / llm_models / assistant_config_path / assistant_config_open / assistant_config_import / llm_chat / llm_chat_stream / llm_chat_cancel / assistant_hands / assistant_hands_save / assistant_mode / assistant_mode_set）、**模型档导入**（`assistant_config_import`：认三种形状 —— 裸数组 / `{profiles: […]}`（整份 `assistant.json`）/ v1 的平铺 `{baseUrl, model}`；同 id 先、其次同地址，空 key 不覆盖已有 key，手与工作区与审批一概不导 —— 语义写在 `merge_profiles` 上方）、**没带 key 的本机地址落成 `auth: none`**（空 Bearer 只会换来 401，和 `migrate_legacy` 同一句判断），**两个模式（0009）的存盘与切换也在这里**（`mode` 坏值一律落 `internal`，切换进审计）、**技能启用清单的存盘**（`skills_enabled` / `set_skills_enabled`，目录归 `skills.rs`）、出网走 `network::send` 或 `network::stream`、审计只记模型与字数
@@ -186,7 +189,9 @@ src-tauri/capabilities/
   default.json            主窗口权限
   widget.json             组件窗口权限（widget-* 标签）
   assistant.json          assistant 小窗权限（window "assistant"；含 `start-dragging`）
+  pet.json                Pet 窗口权限（仅 Presence 事件监听；平台命令另按窗口 label 限制）
 tests/                    纯逻辑与布局的浏览器断言（tests/*.html，跑在 dev server 上）
 docs/                     架构、组件规范、路线图与踩坑、代码签名取舍
   reference/review-2026-11-02.md  该日源码审查快照：能力链路图、风险证据、复现与验收
+  reference/xinglong-*.md  PET-XINGLONG-002 Runtime/素材/静态展示记录，以及 PET-XINGLONG-004-R1 桌面 Pet 实施与验收报告
 ```

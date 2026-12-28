@@ -1,3 +1,5 @@
+import type { PetAnimationSet } from "./animation";
+
 /**
  * 桌宠皮肤的几何 —— **纯函数，不碰 DOM**（`tests/pet-render.html` 钉着）。
  *
@@ -90,6 +92,8 @@ export interface PetModel {
   units: { S: number; X0: number; FEET: number; DS: number; featDS: number };
   parts: PetPart[];
   pivots?: Record<string, [number, number]>;
+  /** Optional character-owned animation data. Absent data preserves static rendering. */
+  animation?: PetAnimationSet;
   outfits?: PetOutfit[];
   feat?: PetFeat;
   view?: unknown;

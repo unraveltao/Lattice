@@ -5622,6 +5622,13 @@ button.lattice-chip[aria-pressed="true"] {
   border-radius: 10px;
 }
 
+.lattice-pet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+}
+
 .lattice-settings-form {
   display: flex;
   flex-direction: column;
