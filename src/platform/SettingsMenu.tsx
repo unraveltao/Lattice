@@ -41,7 +41,7 @@ import {
   type DictationStatus,
 } from "./dictation";
 import { keyFingerprint, type CatalogueSource } from "../runtime/catalogue";
-import { useLattice, isOfficialCatalogue, type ThemeMode } from "./store";
+import { useLattice, isOfficialCatalogue, normalizeAccentColor, type ThemeMode } from "./store";
 import { isTauri } from "../runtime/registry";
 import { parseUsage, type UsageData } from "../runtime/usage";
 import { appVersion, checkForUpdate, installUpdate, type UpdateState } from "./updater";
@@ -169,6 +169,8 @@ export function SettingsMenu({
   const signOut = useLattice((state) => state.signOut);
   const theme = useLattice((state) => state.theme);
   const setTheme = useLattice((state) => state.setTheme);
+  const accentColor = useLattice((state) => state.accentColor);
+  const setAccentColor = useLattice((state) => state.setAccentColor);
   const language = useLattice((state) => state.language);
   const setLanguage = useLattice((state) => state.setLanguage);
   const snapToGrid = useLattice((state) => state.snapToGrid);
@@ -185,6 +187,9 @@ export function SettingsMenu({
   const blockedKeys = useLattice((state) => state.blockedKeys);
   const unblockKey = useLattice((state) => state.unblockKey);
   const t = useT();
+  const pickerAccent =
+    normalizeAccentColor(accentColor) ??
+    (getComputedStyle(document.documentElement).getPropertyValue("--lattice-accent").trim() || "#55775a");
 
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<Section>("account");
@@ -784,6 +789,33 @@ export function SettingsMenu({
                       <p className="lattice-settings-hint">
                         {t("Applies to this window and every widget on your desktop.")}
                       </p>
+                      <div className="lattice-settings-row">
+                        <span className="lattice-settings-label">{t("Accent color")}</span>
+                        <div className="lattice-settings-actions">
+                          <label className="lattice-accent-picker">
+                            <input
+                              type="color"
+                              value={pickerAccent}
+                              onChange={(event) => setAccentColor(event.currentTarget.value)}
+                              aria-label={t("Choose an accent color")}
+                              title={t("Choose an accent color")}
+                            />
+                            <code className="lattice-accent-value">{pickerAccent}</code>
+                          </label>
+                          {accentColor !== null && (
+                            <button
+                              type="button"
+                              className="lattice-btn is-small"
+                              onClick={() => setAccentColor(null)}
+                              aria-label={t("Reset accent color")}
+                              title={t("Reset accent color")}
+                            >
+                              {t("Reset")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="lattice-settings-hint">{t("Accent color changes the main Lattice interface.")}</p>
                     </div>
                   )}
 

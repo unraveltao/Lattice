@@ -115,7 +115,12 @@ export interface DesktopRect {
 }
 
 export type ThemeMode = "light" | "dark" | "system";
+export type AccentColor = string | null;
 export type AppView = "dashboard" | "workspace";
+
+export function normalizeAccentColor(value: unknown): AccentColor {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : null;
+}
 
 /**
  * 目录源的形状住在 `runtime/catalogue.ts`（0010）：那一侧要拿它做合并的纯逻辑，
@@ -231,6 +236,8 @@ interface LatticeState {
   /** 已授予的权限，按 widgetId 聚合 */
   grants: Record<string, Permission[]>;
   theme: ThemeMode;
+  /** 自定义平台强调色；null 表示跟随当前主题的默认强调色。 */
+  accentColor: AccentColor;
   /**
    * 界面语言：中文 / English / 跟随系统。
    *
@@ -404,6 +411,7 @@ interface LatticeState {
   bringToFront: (instanceId: string) => void;
   select: (instanceId: string | null) => void;
   setTheme: (theme: ThemeMode) => void;
+  setAccentColor: (accentColor: AccentColor) => void;
   setLanguage: (language: LangPref) => void;
   toggleSnap: () => void;
   signIn: (name: string, email: string) => void;
@@ -624,6 +632,7 @@ export const useLattice = create<LatticeState>()(
       installedIds: [],
       grants: {},
       theme: "system",
+      accentColor: null,
       language: "system",
       snapToGrid: true,
       profile: null,
@@ -775,6 +784,8 @@ export const useLattice = create<LatticeState>()(
       select: (instanceId) => set({ selectedInstanceId: instanceId }),
 
       setTheme: (theme) => set({ theme }),
+
+      setAccentColor: (accentColor) => set({ accentColor: normalizeAccentColor(accentColor) }),
 
       setLanguage: (language) => set({ language }),
 
@@ -1016,6 +1027,7 @@ export const useLattice = create<LatticeState>()(
         installedIds: state.installedIds,
         grants: state.grants,
         theme: state.theme,
+        accentColor: state.accentColor,
         language: state.language,
         snapToGrid: state.snapToGrid,
         profile: state.profile,

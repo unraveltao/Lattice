@@ -13,6 +13,36 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const lines: string[] = [];
 const log = (pass: boolean, message: string) => lines.push(`${pass ? "PASS" : "FAIL"} ${message}`);
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const darkPreferenceQuery = "(prefers-color-scheme: dark)";
+let osPrefersDark = false;
+const systemPreferenceListeners = new Set<(event: MediaQueryListEvent) => void>();
+const nativeMatchMedia = window.matchMedia.bind(window);
+const darkPreferenceMedia = {
+  get matches() {
+    return osPrefersDark;
+  },
+  media: darkPreferenceQuery,
+  onchange: null,
+  addEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
+    if (typeof listener === "function") {
+      systemPreferenceListeners.add(listener as (event: MediaQueryListEvent) => void);
+    }
+  },
+  removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
+    if (typeof listener === "function") {
+      systemPreferenceListeners.delete(listener as (event: MediaQueryListEvent) => void);
+    }
+  },
+} as unknown as MediaQueryList;
+
+window.matchMedia = ((query: string) =>
+  query === darkPreferenceQuery ? darkPreferenceMedia : nativeMatchMedia(query)) as typeof window.matchMedia;
+
+function setSystemPreference(dark: boolean) {
+  osPrefersDark = dark;
+  const event = new MediaQueryListEvent("change", { media: darkPreferenceQuery, matches: dark });
+  for (const listener of [...systemPreferenceListeners]) listener(event);
+}
 
 function pressShortcut(key: string, shiftKey = false) {
   act(() => {
@@ -21,7 +51,10 @@ function pressShortcut(key: string, shiftKey = false) {
 }
 
 async function run() {
-  useLattice.setState({ sidebarExpanded: true });
+  useLattice.setState({ sidebarExpanded: true, theme: "system", accentColor: null });
+  const stableLayout = document.createElement("style");
+  stableLayout.textContent = ".lattice-app-body { transition: none !important; }";
+  document.head.append(stableLayout);
   const root = createRoot(document.querySelector<HTMLDivElement>("#app")!);
   await act(async () => {
     root.render(createElement(App));
@@ -29,6 +62,96 @@ async function run() {
   await act(async () => wait(30));
 
   log(useLattice.getState().activeView === "dashboard", "new session opens Dashboard by default");
+
+  const themeButton = document.querySelector<HTMLButtonElement>(
+    '.lattice-topbar button[aria-label^="Switch to "]',
+  );
+  const systemLightIcon = themeButton?.querySelector("svg")?.innerHTML;
+  log(
+    themeButton?.getAttribute("aria-label") === "Switch to Dark theme" &&
+      themeButton.title === "Theme: System — click for Dark",
+    "System + OS Light icon and labels expose Dark as the next Topbar action",
+  );
+  await act(async () => useLattice.getState().setTheme("light"));
+  await act(async () => themeButton?.click());
+  log(
+    useLattice.getState().theme === "dark" &&
+      document.documentElement.dataset.theme === "dark" &&
+      themeButton?.getAttribute("aria-label") === "Switch to Light theme",
+    "Topbar switches Light directly to Dark and updates its accessible action",
+  );
+  await act(async () => themeButton?.click());
+  log(
+    useLattice.getState().theme === "light" && document.documentElement.dataset.theme === "light",
+    "Topbar switches Dark directly back to Light",
+  );
+
+  await act(async () => useLattice.getState().setTheme("system"));
+  await act(async () => setSystemPreference(true));
+  const systemDarkIcon = themeButton?.querySelector("svg")?.innerHTML;
+  log(
+    useLattice.getState().theme === "system" &&
+      document.documentElement.dataset.theme === "dark" &&
+      themeButton?.getAttribute("aria-label") === "Switch to Light theme" &&
+      themeButton.title === "Theme: System — click for Light" &&
+      systemDarkIcon !== systemLightIcon,
+    "System + OS Dark updates the icon and exposes Light in the tooltip and accessible name",
+  );
+  await act(async () => themeButton?.click());
+  log(
+    useLattice.getState().theme === "light" && document.documentElement.dataset.theme === "light",
+    "Topbar exits System and switches System + OS Dark to Light",
+  );
+
+  await act(async () => {
+    useLattice.getState().setTheme("system");
+    setSystemPreference(false);
+  });
+  const systemLightAfterChangeIcon = themeButton?.querySelector("svg")?.innerHTML;
+  log(
+    document.documentElement.dataset.theme === "light" &&
+      themeButton?.getAttribute("aria-label") === "Switch to Dark theme" &&
+      themeButton.title === "Theme: System — click for Dark" &&
+      systemLightAfterChangeIcon === systemLightIcon,
+    "System + OS Light restores the icon and exposes Dark in the tooltip and accessible name",
+  );
+  await act(async () => themeButton?.click());
+  log(
+    useLattice.getState().theme === "dark" && document.documentElement.dataset.theme === "dark",
+    "Topbar exits System and switches System + OS Light to Dark",
+  );
+
+  await act(async () => {
+    useLattice.getState().setTheme("system");
+    setSystemPreference(false);
+  });
+  await act(async () => document.querySelector<HTMLButtonElement>(".lattice-settings-trigger")?.click());
+  await act(async () => {
+    [...document.querySelectorAll<HTMLButtonElement>(".lattice-settings-nav-list button")]
+      .find((button) => button.textContent?.trim() === "Appearance")
+      ?.click();
+  });
+  const settingsSystemTheme = document.querySelector<HTMLButtonElement>(
+    '.lattice-settings-form button[aria-label="System"]',
+  );
+  await act(async () => settingsSystemTheme?.click());
+  log(
+    useLattice.getState().theme === "system" &&
+      settingsSystemTheme?.getAttribute("aria-pressed") === "true" &&
+      document.documentElement.dataset.theme === "light",
+    "Settings Appearance can select System independently",
+  );
+  await act(async () => setSystemPreference(true));
+  log(
+    useLattice.getState().theme === "system" && document.documentElement.dataset.theme === "dark",
+    "System theme follows an OS change to Dark",
+  );
+  await act(async () => setSystemPreference(false));
+  log(
+    useLattice.getState().theme === "system" && document.documentElement.dataset.theme === "light",
+    "System theme follows an OS change back to Light",
+  );
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close settings"]')?.click());
   const dashboardCards = [...document.querySelectorAll<HTMLElement>(".lattice-dashboard-card")];
   log(dashboardCards.length === 4, "Dashboard renders all four P0.2 sections");
   log(
@@ -121,25 +244,93 @@ async function run() {
     window.dispatchEvent(new Event("resize"));
     await wait(0);
   });
+  const appBody = document.querySelector<HTMLElement>(".lattice-app-body")!;
+  const workspaceMain = document.querySelector<HTMLElement>(".lattice-main")!;
+  const assertLayoutAt = async (width: number, expectedRail: number, responsive: boolean) => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"));
+      await wait(0);
+    });
+    const rail = Number.parseFloat(getComputedStyle(appBody).gridTemplateColumns.split(/\s+/)[0]);
+    const columns = getComputedStyle(workspaceMain).gridTemplateColumns.split(/\s+/);
+    log(rail === expectedRail, `${width}px Sidebar uses ${expectedRail}px`);
+    log(
+      document.querySelector(".lattice-shell")?.classList.contains("is-responsive-rail") === responsive &&
+        useLattice.getState().sidebarExpanded,
+      `${width}px responsive rail is ${responsive ? "compact" : "expanded"} without changing the manual preference`,
+    );
+    log(
+      columns.length === 3 &&
+        Number.parseFloat(columns[0]) === 280 &&
+        Number.parseFloat(columns[2]) === 320,
+      `${width}px Workspace retains Library, Canvas, and Inspector tracks`,
+    );
+  };
+  await assertLayoutAt(1121, 224, false);
+  await assertLayoutAt(1120, 56, true);
+  await assertLayoutAt(1119, 56, true);
+  await assertLayoutAt(1280, 224, false);
   await act(async () => document.querySelector<HTMLButtonElement>(".lattice-sidebar-toggle")?.click());
-  await act(async () => wait(50));
+  await act(async () => wait(0));
   const saved = localStorage.getItem("lattice.platform.v1");
   const persisted = saved ? JSON.parse(saved).state : null;
+  log(Number.parseFloat(getComputedStyle(appBody).gridTemplateColumns.split(/\s+/)[0]) === 56, "collapsed sidebar uses the 56px rail");
   log(persisted?.sidebarExpanded === false, "manual sidebar preference is persisted");
   log(!persisted || !("activeView" in persisted), "active page is not persisted");
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 980 });
   await act(async () => {
     window.dispatchEvent(new Event("resize"));
-    await wait(0);
+    await wait(220);
   });
   log(!useLattice.getState().sidebarExpanded, "responsive rail leaves the manual sidebar preference unchanged");
   log(
     document.querySelector(".lattice-shell")?.classList.contains("is-responsive-rail") === true,
     "responsive rail follows window width independently of the manual preference",
   );
+  log(
+    Number.parseFloat(getComputedStyle(appBody).gridTemplateColumns.split(/\s+/)[0]) === 56,
+    "narrow window uses the 56px responsive rail",
+  );
+
+  await act(async () => useLattice.getState().setAccentColor("invalid-color"));
+  log(useLattice.getState().accentColor === null, "accent color rejects values outside #RRGGBB");
+  await act(async () => document.querySelector<HTMLButtonElement>(".lattice-settings-trigger")?.click());
+  await act(async () => {
+    [...document.querySelectorAll<HTMLButtonElement>(".lattice-settings-nav-list button")]
+      .find((button) => button.textContent?.trim() === "Appearance")
+      ?.click();
+  });
+  const accentPicker = document.querySelector<HTMLInputElement>('[aria-label="Choose an accent color"]');
+  const nativeValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  await act(async () => {
+    if (accentPicker && nativeValueSetter) nativeValueSetter.call(accentPicker, "#3366cc");
+    accentPicker?.dispatchEvent(new Event("input", { bubbles: true }));
+    accentPicker?.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () => wait(50));
+  const accentDisk = localStorage.getItem("lattice.platform.v1");
+  const accentPersisted = accentDisk ? JSON.parse(accentDisk).state : null;
+  log(
+    useLattice.getState().accentColor === "#3366cc" &&
+      document.documentElement.style.getPropertyValue("--lattice-accent") === "#3366cc",
+    "Appearance picker applies a validated accent color",
+  );
+  log(accentPersisted?.accentColor === "#3366cc", "accent color persists in platform state");
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Reset accent color"]')?.click());
+  await act(async () => wait(30));
+  const resetDisk = localStorage.getItem("lattice.platform.v1");
+  const resetPersisted = resetDisk ? JSON.parse(resetDisk).state : null;
+  log(
+    useLattice.getState().accentColor === null &&
+      document.documentElement.style.getPropertyValue("--lattice-accent") === "",
+    "Reset restores the theme default accent",
+  );
+  log(resetPersisted?.accentColor === null, "Reset persists the default accent preference");
 
   document.querySelector<HTMLElement>("#out")!.textContent = lines.join("\n");
   await act(async () => root.unmount());
+  window.matchMedia = nativeMatchMedia;
 }
 
 void run();

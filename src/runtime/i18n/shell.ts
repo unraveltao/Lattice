@@ -63,6 +63,12 @@ export const SHELL_ZH: Record<string, string> = {
   "Toggle the companion": "开关伴侣",
   "Theme: {current} — click for {next}": "主题：{current} —— 点击切换到 {next}",
   "Theme: {current}": "主题：{current}",
+  "Switch to {theme} theme": "切换到{theme}主题",
+  "Accent color": "强调色",
+  "Choose an accent color": "选择强调色",
+  "Reset accent color": "重置强调色",
+  "Accent color changes the main Lattice interface.": "强调色会更改 Lattice 主界面。",
+  Reset: "重置",
 
   // —— 设置菜单里原来长在顶栏的两项 ——
   "Debug panel": "调试面板",

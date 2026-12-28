@@ -5741,6 +5741,38 @@ button.lattice-chip[aria-pressed="true"] {
   max-width: 560px;
 }
 
+.lattice-settings-actions,
+.lattice-accent-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lattice-accent-picker input[type="color"] {
+  width: 38px;
+  height: 30px;
+  padding: 4px;
+  border: 1px solid var(--lattice-border-strong);
+  border-radius: 10px;
+  background: var(--lattice-surface-2);
+  cursor: pointer;
+}
+
+.lattice-accent-picker input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+
+.lattice-accent-picker input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: 6px;
+}
+
+.lattice-accent-value {
+  color: var(--lattice-text-muted);
+  font-family: var(--lattice-mono);
+  font-size: 11px;
+}
+
 .lattice-settings-row {
   display: flex;
   align-items: center;

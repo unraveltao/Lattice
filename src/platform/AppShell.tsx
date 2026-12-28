@@ -22,7 +22,7 @@ export function AppShell({ topbar, dashboard, workspace, children }: AppShellPro
   const isWorkspace = activeView === "workspace";
 
   useEffect(() => {
-    const update = () => setResponsiveRail(window.innerWidth < 1120);
+    const update = () => setResponsiveRail(window.innerWidth <= 1120);
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);

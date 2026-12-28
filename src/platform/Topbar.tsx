@@ -6,15 +6,15 @@ import { isTauri } from "../runtime/registry";
 import type { ThemeMode } from "./store";
 import { useT } from "../runtime/i18n";
 
-const THEME_CYCLE: ThemeMode[] = ["light", "dark", "system"];
 const THEME_LABEL: Record<ThemeMode, string> = {
   light: "Light",
   dark: "Dark",
   system: "System",
 };
 
-function nextTheme(current: ThemeMode): ThemeMode {
-  return THEME_CYCLE[(THEME_CYCLE.indexOf(current) + 1) % THEME_CYCLE.length];
+function nextTheme(current: ThemeMode, resolved: "light" | "dark"): "light" | "dark" {
+  const active = current === "system" ? resolved : current;
+  return active === "light" ? "dark" : "light";
 }
 
 interface TopbarProps {
@@ -32,6 +32,7 @@ interface TopbarProps {
   petHidden: boolean | null;
   onToggleCompanion: () => void;
   theme: ThemeMode;
+  resolvedTheme: "light" | "dark";
   onSetTheme: (theme: ThemeMode) => void;
   installedCount: number;
   placementCount: number;
@@ -57,6 +58,7 @@ export function Topbar({
   petHidden,
   onToggleCompanion,
   theme,
+  resolvedTheme,
   onSetTheme,
   installedCount,
   placementCount,
@@ -161,14 +163,14 @@ export function Topbar({
         <button
           type="button"
           className="lattice-icon-btn is-large"
-          onClick={() => onSetTheme(nextTheme(theme))}
+          onClick={() => onSetTheme(nextTheme(theme, resolvedTheme))}
           title={t("Theme: {current} — click for {next}", {
             current: t(THEME_LABEL[theme]),
-            next: t(THEME_LABEL[nextTheme(theme)]),
+            next: t(THEME_LABEL[nextTheme(theme, resolvedTheme)]),
           })}
-          aria-label={t("Theme: {current}", { current: t(THEME_LABEL[theme]) })}
+          aria-label={t("Switch to {theme} theme", { theme: t(THEME_LABEL[nextTheme(theme, resolvedTheme)]) })}
         >
-          <ThemeGlyph mode={theme} />
+          <ThemeGlyph mode={resolvedTheme} />
         </button>
 
         <SettingsMenu

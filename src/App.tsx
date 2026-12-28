@@ -48,7 +48,7 @@ import { AppShell } from "./platform/AppShell";
 import { DashboardPage } from "./platform/DashboardPage";
 import { WorkspacePage } from "./platform/WorkspacePage";
 import { Topbar } from "./platform/Topbar";
-import { instanceIdFor, nextFreeSlot, useLattice } from "./platform/store";
+import { instanceIdFor, nextFreeSlot, normalizeAccentColor, useLattice } from "./platform/store";
 import { permissionLabel } from "./runtime/manifest";
 import { isTauri, loadRegistry, type WidgetLoadError, type WidgetRecord } from "./runtime/registry";
 import { lang, setLanguage, subscribe, t, useT, watchSystemLanguage } from "./runtime/i18n";
@@ -89,6 +89,18 @@ function withTimeout<T>(work: Promise<T>, ms: number, label: string): Promise<T>
       },
     );
   });
+}
+
+function accentContrast(hex: string): string {
+  const channels = [1, 3, 5].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255);
+  const linear = channels.map((channel) =>
+    channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+  );
+  const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  const darkLuminance = 0.012;
+  const whiteContrast = 1.05 / (luminance + 0.05);
+  const darkContrast = (luminance + 0.05) / (darkLuminance + 0.05);
+  return whiteContrast >= darkContrast ? "#ffffff" : "#102012";
 }
 
 export default function App() {
@@ -166,6 +178,11 @@ export default function App() {
   const uninstallWidget = useLattice((state) => state.uninstallWidget);
   const theme = useLattice((state) => state.theme);
   const setTheme = useLattice((state) => state.setTheme);
+  const [systemTheme, setSystemTheme] = useState<"light" | "dark">(() =>
+    window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+  );
+  const resolvedTheme = theme === "system" ? systemTheme : theme;
+  const accentColor = useLattice((state) => state.accentColor);
   const language = useLattice((state) => state.language);
   const grants = useLattice((state) => state.grants);
   const desktopMode = useLattice((state) => state.desktopMode);
@@ -509,21 +526,35 @@ export default function App() {
     setPaused,
     setCrash,
   });
-  // 主题落到 <html data-theme>，CSS 变量与组件都从这里取色
+  // System 偏好是会变化的外部状态；保留唯一监听源供页面和 Topbar 共用。
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setSystemTheme(media.matches ? "dark" : "light");
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
+  // 主题落到 <html data-theme>，CSS 变量与组件都从这里取色。
   useEffect(() => {
     const root = document.documentElement;
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const resolved: "light" | "dark" =
-        theme === "system" ? (media.matches ? "dark" : "light") : theme;
-      root.dataset.theme = resolved;
-      // 桌面上的组件窗口是独立 webview，得广播过去才会跟着换色
-      if (isTauri()) void invoke("widget_set_theme", { theme: resolved }).catch(() => {});
-    };
-    apply();
-    media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
-  }, [theme]);
+    root.dataset.theme = resolvedTheme;
+    const accent = normalizeAccentColor(accentColor);
+    if (accent) {
+      root.style.setProperty("--lattice-accent", accent);
+      root.style.setProperty(
+        "--lattice-accent-soft",
+        `color-mix(in srgb, ${accent} ${resolvedTheme === "dark" ? 14 : 10}%, transparent)`,
+      );
+      root.style.setProperty("--lattice-accent-contrast", accentContrast(accent));
+    } else {
+      root.style.removeProperty("--lattice-accent");
+      root.style.removeProperty("--lattice-accent-soft");
+      root.style.removeProperty("--lattice-accent-contrast");
+    }
+    // 桌面上的组件窗口是独立 webview，得广播过去才会跟着换色
+    if (isTauri()) void invoke("widget_set_theme", { theme: resolvedTheme }).catch(() => {});
+  }, [accentColor, resolvedTheme]);
 
   /*
    * 语言的唯一开关在这里。
@@ -1117,6 +1148,7 @@ export default function App() {
         petHidden={petHidden}
         onToggleCompanion={toggleCompanion}
         theme={theme}
+        resolvedTheme={resolvedTheme}
         onSetTheme={setTheme}
         installedCount={installedSet.size}
         placementCount={placements.length}
